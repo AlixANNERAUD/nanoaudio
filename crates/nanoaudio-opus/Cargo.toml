@@ -2,7 +2,8 @@
 name = "nanoaudio-opus"
 version = "0.1.0"
 edition.workspace = true
-rust-version.workspace = true
+# `opus-rs` calls `is_multiple_of`, which requires Rust 1.87.
+rust-version = "1.87"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true

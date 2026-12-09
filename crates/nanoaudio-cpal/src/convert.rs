@@ -1,4 +1,5 @@
 use cpal::SampleFormat;
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Format, I24, Sample};
 use nanoaudio_dsp::{convert_bytes, convert_channels};
 
@@ -107,7 +108,7 @@ impl Converter {
             &mut self.bytes,
         );
 
-        for (sample, bytes) in self.first.iter_mut().zip(floats.as_chunks::<4>().0) {
+        for (sample, bytes) in self.first.iter_mut().zip(as_chunks::<_, 4>(floats).0) {
             *sample = f32::from_le_bytes(*bytes);
         }
 
@@ -122,7 +123,7 @@ impl Converter {
 
         let floats = &mut self.floats[..mapped * 4];
 
-        for (bytes, sample) in floats.as_chunks_mut::<4>().0.iter_mut().zip(&self.second) {
+        for (bytes, sample) in as_chunks_mut::<_, 4>(floats).0.iter_mut().zip(&self.second) {
             *bytes = sample.to_le_bytes();
         }
 
@@ -145,11 +146,10 @@ fn encode(input: &[u8], from: Encoding, output: &mut [u8], to: Encoding, scratch
         (Encoding::Padded24, Encoding::Packed(to)) => {
             let widened = &mut scratch[..input.len()];
 
-            for (output, input) in widened
-                .as_chunks_mut::<4>()
+            for (output, input) in as_chunks_mut::<_, 4>(widened)
                 .0
                 .iter_mut()
-                .zip(input.as_chunks::<4>().0)
+                .zip(as_chunks::<_, 4>(input).0)
             {
                 *output = I24::new(i32::from_le_bytes(*input)).to_i32().to_le_bytes();
             }
@@ -159,7 +159,7 @@ fn encode(input: &[u8], from: Encoding, output: &mut [u8], to: Encoding, scratch
         (Encoding::Packed(from), Encoding::Padded24) => {
             convert_bytes(input, from, output, Format::I32);
 
-            for sample in output.as_chunks_mut::<4>().0 {
+            for sample in as_chunks_mut::<_, 4>(output).0 {
                 *sample = I24::from_i32(i32::from_le_bytes(*sample))
                     .value()
                     .to_le_bytes();

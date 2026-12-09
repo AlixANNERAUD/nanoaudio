@@ -3,6 +3,7 @@ use core::ops::Range;
 use core::time::Duration;
 
 use microfft::Complex32;
+use nanoaudio_core::slices::as_chunks;
 use nanoaudio_dsp::{Analyzer, Fixed, Float, Representation};
 
 use crate::{math, sealed};
@@ -658,7 +659,7 @@ fn store_fixed(bins: &mut [u64], spectrum: &[i32], shift: u8, first: bool) {
 
     for (bin, pair) in bins[1..points / 2]
         .iter_mut()
-        .zip(spectrum[2..].as_chunks::<2>().0)
+        .zip(as_chunks::<_, 2>(&spectrum[2..]).0)
     {
         update(bin, power(pair[0], pair[1]));
     }
@@ -706,6 +707,7 @@ fn mix(frame: &[i32]) -> i32 {
 mod fixed {
     use super::{SINE, TABLE};
     use crate::math::wide;
+    use nanoaudio_core::slices::as_chunks_mut;
 
     #[inline(always)]
     fn high(product: i64) -> i32 {
@@ -744,7 +746,7 @@ mod fixed {
     }
 
     pub fn transform(data: &mut [i32]) {
-        let (data, _) = data.as_chunks_mut::<2>();
+        let (data, _) = as_chunks_mut::<_, 2>(data);
         let points = data.len();
         let mut half = 1;
 

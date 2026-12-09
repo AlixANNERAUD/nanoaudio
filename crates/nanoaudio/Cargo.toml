@@ -2,7 +2,7 @@
 name = "nanoaudio"
 version = "0.2.2"
 edition.workspace = true
-rust-version.workspace = true
+rust-version = "1.89"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -36,6 +36,8 @@ nanoaudio-ogg = { workspace = true, optional = true }
 nanoaudio-opus = { workspace = true, optional = true }
 
 [features]
+# The crate declares Rust 1.89, because the default features `flac`, `g722` and `sbc` need it.
+# With Rust 1.85, use the individual nanoaudio crates.
 default = ["buffer", "dsp", "analysis", "g711", "adpcm", "qoa", "flac", "g722", "sbc", "wav", "aiff", "metadata"]
 buffer = ["dep:nanoaudio-buffer"]
 dsp = ["dep:nanoaudio-dsp"]

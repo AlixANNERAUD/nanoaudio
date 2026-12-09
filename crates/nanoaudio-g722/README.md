@@ -1,6 +1,6 @@
 # nanoaudio-g722
 
-A G.722 wideband speech encoder and decoder at 64, 56 and 48 kbit/s. It is `no_std` and does not allocate.
+A G.722 wideband speech encoder and decoder at 64, 56 and 48 kbit/s. It is `no_std` and does not allocate. It requires Rust 1.89 or newer.
 
 It is part of [nanoaudio](https://github.com/AlixANNERAUD/nanoaudio#readme), and can be used on its own:
 
