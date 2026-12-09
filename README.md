@@ -248,19 +248,13 @@ The minimum supported Rust version (MSRV) depends on the crate. CI builds each l
 
 | Crate | MSRV | Reason |
 | --- | --- | --- |
+| `nanoaudio` | 1.89 | its default features `flac`, `g722` and `sbc` |
 | `nanoaudio-flac`, `nanoaudio-g722`, `nanoaudio-sbc` | 1.89 | the `wide` dependency |
 | `nanoaudio-mp3` | 1.89 | the `nanomp3-core` dependency |
 | `nanoaudio-opus` | 1.87 | the `opus-rs` dependency |
-| `nanoaudio` and all other crates | 1.85 | edition 2024 |
+| All other crates | 1.85 | edition 2024 |
 
-Some features of `nanoaudio` need a newer Rust than the crate:
-
-| Features | MSRV |
-| --- | --- |
-| `flac`, `g722`, `sbc`, `mp3`, `mp3-simd`, `mpeg-layer12` | 1.89 |
-| `opus` | 1.87 |
-
-The default features include `flac`, `g722` and `sbc`. To use Rust 1.85, set `default-features = false` and select the other features that you need.
+To use Rust 1.85, depend on the individual crates, for example `nanoaudio-dsp` or `nanoaudio-wav`, not on `nanoaudio`.
 
 ## License
 

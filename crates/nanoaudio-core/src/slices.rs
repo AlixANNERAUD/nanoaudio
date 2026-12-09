@@ -1,6 +1,9 @@
 //! Slice methods that the minimum supported Rust version does not have.
 //!
 //! The nanoaudio crates share them. They are not part of the public API.
+//!
+//! Published nanoaudio crates import this module. Keep it in every later 0.1 release of
+//! `nanoaudio-core`, also after the MSRV reaches Rust 1.88.
 
 use core::slice;
 

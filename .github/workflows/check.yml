@@ -412,10 +412,8 @@ jobs:
               --workspace --exclude nanoaudio --exclude nanoaudio-flac --exclude nanoaudio-g722
               --exclude nanoaudio-mp3 --exclude nanoaudio-opus --exclude nanoaudio-sbc
             embedded-exclude: --exclude nanoaudio-cpal
-            features: buffer,dsp,analysis-fft,synth,fixed,g711,adpcm,qoa,wav,aiff,metadata,ogg
           - environment: msrv-opus
             packages: -p nanoaudio-opus
-            features: buffer,dsp,analysis-fft,synth,fixed,g711,adpcm,qoa,wav,aiff,metadata,opus
           - environment: msrv-simd
             packages: --workspace
             embedded-exclude: --exclude nanoaudio-cpal
@@ -446,10 +444,6 @@ jobs:
 
       - name: Build with all Features
         run: cargo build ${{ matrix.packages }} --all-features
-
-      - name: Build nanoaudio with the Features of this Version
-        if: matrix.features
-        run: cargo build -p nanoaudio --no-default-features --features ${{ matrix.features }}
 
       - name: Build for Microcontrollers
         run: cargo build ${{ matrix.packages }} ${{ matrix.embedded-exclude }} --all-features --target thumbv6m-none-eabi --target thumbv7em-none-eabihf
