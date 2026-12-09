@@ -1,3 +1,6 @@
+// The minimum supported Rust version covers the libraries, not the tests.
+#![allow(clippy::incompatible_msrv)]
+
 use nanoaudio_core::{Format, I24, Sample};
 use nanoaudio_dsp::{
     Fixed, Float, Representation, Stream, convert, convert_bytes_dithered, convert_dithered,

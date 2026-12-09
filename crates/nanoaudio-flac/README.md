@@ -1,6 +1,6 @@
 # nanoaudio-flac
 
-A FLAC decoder for 8 to 32-bit streams. It is `no_std` and does not allocate: the block buffer size and channel count are const generics.
+A FLAC decoder for 8 to 32-bit streams. It is `no_std` and does not allocate: the block buffer size and channel count are const generics. It requires Rust 1.89 or newer.
 
 It is part of [nanoaudio](https://github.com/AlixANNERAUD/nanoaudio#readme), and can be used on its own:
 

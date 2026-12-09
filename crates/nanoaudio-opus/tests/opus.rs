@@ -1,3 +1,6 @@
+// The minimum supported Rust version covers the libraries, not the tests.
+#![allow(clippy::incompatible_msrv)]
+
 mod common;
 
 use common::*;

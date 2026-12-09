@@ -1,3 +1,6 @@
+// The minimum supported Rust version covers the libraries, not the tests.
+#![allow(clippy::incompatible_msrv)]
+
 use nanoaudio_core::codec::{Decoder, Encoder};
 use nanoaudio_core::{Configuration, Error, Format, Sample};
 use nanoaudio_qoa::{QoaDecoder, QoaEncoder};

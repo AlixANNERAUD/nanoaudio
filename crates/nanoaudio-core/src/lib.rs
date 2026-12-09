@@ -13,6 +13,8 @@ pub mod crc;
 mod error;
 mod format;
 mod sample;
+#[doc(hidden)]
+pub mod slices;
 
 pub use error::*;
 pub use format::*;

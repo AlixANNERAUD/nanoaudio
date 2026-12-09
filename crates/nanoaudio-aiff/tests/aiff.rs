@@ -1,3 +1,6 @@
+// The minimum supported Rust version covers the libraries, not the tests.
+#![allow(clippy::incompatible_msrv)]
+
 use nanoaudio_aiff::{AiffDecoder, AiffEncoding, AiffHeader};
 use nanoaudio_core::codec::Decoder;
 use nanoaudio_core::{Configuration, Format, Sample};

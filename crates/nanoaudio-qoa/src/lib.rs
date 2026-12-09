@@ -5,6 +5,7 @@
 use core::marker::PhantomData;
 
 use nanoaudio_core::codec::{Decoder, Encoder, Progress, Seek, SeekRequest};
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Configuration, Error, Result, Sample};
 
 /// Samples per channel in a slice, coded together in 8 bytes.
@@ -305,11 +306,13 @@ impl<S: Sample, const MAXIMUM_CHANNELS: usize> QoaDecoder<S, MAXIMUM_CHANNELS> {
             return Ok(None);
         }
 
-        for (lms, state) in self.lms.iter_mut().zip(
-            input[FRAME_HEADER_SIZE..header_size]
-                .as_chunks::<CHANNEL_STATE_SIZE>()
-                .0,
-        ) {
+        let states = &input[FRAME_HEADER_SIZE..header_size];
+
+        for (lms, state) in self
+            .lms
+            .iter_mut()
+            .zip(as_chunks::<_, CHANNEL_STATE_SIZE>(states).0)
+        {
             *lms = Lms::read(state);
         }
 
@@ -330,8 +333,7 @@ impl<S: Sample, const MAXIMUM_CHANNELS: usize> QoaDecoder<S, MAXIMUM_CHANNELS> {
             return None;
         }
 
-        for (channel, (bytes, state)) in input[..size]
-            .as_chunks::<SLICE_SIZE>()
+        for (channel, (bytes, state)) in as_chunks::<_, SLICE_SIZE>(&input[..size])
             .0
             .iter()
             .zip(&mut self.lms)
@@ -663,8 +665,9 @@ impl<S: Sample, const MAXIMUM_CHANNELS: usize> QoaEncoder<S, MAXIMUM_CHANNELS> {
 
         output[..FRAME_HEADER_SIZE].copy_from_slice(&header.to_be_bytes());
 
-        for (state, lms) in output[FRAME_HEADER_SIZE..header_size]
-            .as_chunks_mut::<CHANNEL_STATE_SIZE>()
+        let states = &mut output[FRAME_HEADER_SIZE..header_size];
+
+        for (state, lms) in as_chunks_mut::<_, CHANNEL_STATE_SIZE>(states)
             .0
             .iter_mut()
             .zip(&self.lms)
@@ -746,8 +749,7 @@ impl<S: Sample, const MAXIMUM_CHANNELS: usize> QoaEncoder<S, MAXIMUM_CHANNELS> {
 
         let input = &input[..length * channels];
 
-        for (channel, bytes) in output[..size]
-            .as_chunks_mut::<SLICE_SIZE>()
+        for (channel, bytes) in as_chunks_mut::<_, SLICE_SIZE>(&mut output[..size])
             .0
             .iter_mut()
             .enumerate()

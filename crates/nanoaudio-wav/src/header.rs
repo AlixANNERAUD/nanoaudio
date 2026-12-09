@@ -1,5 +1,6 @@
 use nanoaudio_adpcm::{MS_ADPCM_MAXIMUM_COEFFICIENTS, MsAdpcm, MsAdpcmCoefficients};
 use nanoaudio_core::chunk::{ByteOrder, Chunks};
+use nanoaudio_core::slices::as_chunks;
 use nanoaudio_core::{Configuration, Error, Format, Result};
 
 const RIFF_HEADER_SIZE: usize = 12;
@@ -174,7 +175,7 @@ fn parse_format(chunk: &[u8]) -> Result<(Configuration, Encoding)> {
         let header = 4 * channels as usize;
         let block = block_align as usize;
 
-        if block <= header || !(block - header).is_multiple_of(header) {
+        if block <= header || (block - header) % header != 0 {
             return Err(Error::InvalidHeader);
         }
     }
@@ -217,7 +218,7 @@ fn parse_ms_adpcm(chunk: &[u8], block_align: u16) -> Result<Encoding> {
         .ok_or(Error::InvalidHeader)?;
     let mut pairs = [[0i16; 2]; MS_ADPCM_MAXIMUM_COEFFICIENTS];
 
-    for (pair, bytes) in pairs.iter_mut().zip(bytes.as_chunks::<4>().0) {
+    for (pair, bytes) in pairs.iter_mut().zip(as_chunks::<_, 4>(bytes).0) {
         *pair = [
             i16::from_le_bytes([bytes[0], bytes[1]]),
             i16::from_le_bytes([bytes[2], bytes[3]]),

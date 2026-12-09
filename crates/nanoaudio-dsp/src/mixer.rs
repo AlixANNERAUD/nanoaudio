@@ -1,5 +1,6 @@
 use core::marker::PhantomData;
 
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Error, Format, I24, Result, Sample};
 
 use crate::bytes::Bytes;
@@ -73,8 +74,8 @@ fn mix_bytes_typed<R: Representation, S: Bytes<SIZE>, const SIZE: usize>(
     input: &[u8],
     volume: Volume,
 ) -> usize {
-    let (output, _) = output.as_chunks_mut::<SIZE>();
-    let (input, _) = input.as_chunks::<SIZE>();
+    let (output, _) = as_chunks_mut::<_, SIZE>(output);
+    let (input, _) = as_chunks::<_, SIZE>(input);
     let count = output.len().min(input.len());
 
     if volume.is_mute() {

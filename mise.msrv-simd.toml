@@ -1,0 +1,2 @@
+[tools]
+rust = { version = "1.89", targets = ["thumbv6m-none-eabi", "thumbv7em-none-eabihf", "wasm32-unknown-unknown"], mr_boxington = true }

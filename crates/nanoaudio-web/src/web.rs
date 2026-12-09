@@ -472,10 +472,10 @@ impl Node {
 
                 if let Some(count) = data.as_f64() {
                     shared.count.set(count as u32);
-                } else if let Ok(mut handler) = shared.handler.try_borrow_mut()
-                    && let Some(handler) = handler.as_mut()
-                {
-                    handler(Reflect::get_u32(&data, 0).unwrap_or_default());
+                } else if let Ok(mut handler) = shared.handler.try_borrow_mut() {
+                    if let Some(handler) = handler.as_mut() {
+                        handler(Reflect::get_u32(&data, 0).unwrap_or_default());
+                    }
                 }
             })
         };

@@ -1,6 +1,6 @@
 # nanoaudio-opus
 
-An Ogg Opus decoder built on [`opus-rs`](https://crates.io/crates/opus-rs) and [`nanoaudio-ogg`](https://crates.io/crates/nanoaudio-ogg). It is `no_std` and does not allocate. It decodes mono and stereo streams to 48 kHz, drops the pre-skip and trims the end for gapless playback, applies the output gain, conceals lost pages, and seeks by granule position.
+An Ogg Opus decoder built on [`opus-rs`](https://crates.io/crates/opus-rs) and [`nanoaudio-ogg`](https://crates.io/crates/nanoaudio-ogg). It is `no_std` and does not allocate. It decodes mono and stereo streams to 48 kHz, drops the pre-skip and trims the end for gapless playback, applies the output gain, conceals lost pages, and seeks by granule position. It requires Rust 1.87 or newer.
 
 It is part of [nanoaudio](https://github.com/AlixANNERAUD/nanoaudio#readme), and can be used on its own:
 

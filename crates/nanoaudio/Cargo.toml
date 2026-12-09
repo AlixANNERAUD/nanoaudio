@@ -36,6 +36,10 @@ nanoaudio-ogg = { workspace = true, optional = true }
 nanoaudio-opus = { workspace = true, optional = true }
 
 [features]
+# Some features need a newer Rust than the crate:
+# - `flac`, `g722`, `sbc`, `mp3`, `mp3-simd` and `mpeg-layer12` require Rust 1.89.
+# - `opus` requires Rust 1.87.
+# The default features include `flac`, `g722` and `sbc`.
 default = ["buffer", "dsp", "analysis", "g711", "adpcm", "qoa", "flac", "g722", "sbc", "wav", "aiff", "metadata"]
 buffer = ["dep:nanoaudio-buffer"]
 dsp = ["dep:nanoaudio-dsp"]
