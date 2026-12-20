@@ -21,7 +21,7 @@ struct Tolerance {
 
 /// The tolerance for signals with a wide spectrum: noise, and speech-like audio.
 ///
-/// The measured differences are below 1e-5. Both transforms use 32-bit floating point arithmetic with a different order of operations.
+/// The measured differences are below 3e-5. Both transforms use 32-bit floating point arithmetic with a different order of operations.
 const BROADBAND: Tolerance = Tolerance {
     absolute: 1e-4,
     relative: 1e-4,
@@ -29,7 +29,7 @@ const BROADBAND: Tolerance = Tolerance {
 
 /// The tolerance for pure tones and a chirp.
 ///
-/// Most bands of such a signal hold an energy 5 or 6 orders of magnitude below the peak, close to the rounding noise of a 32-bit transform, so the logarithm of these bands differs by about 1e-3 between two correct transforms. The log-mel spectrum of `tf.signal` is itself off by the same amount from a 64-bit computation.
+/// Most bands of such a signal hold an energy 5 or 6 orders of magnitude below the peak, close to the rounding noise of a 32-bit transform, so the logarithm of these bands differs between two correct transforms. The log-mel spectrum differs by up to 1.5e-2 between this analyzer and `tf.signal`, and `tf.signal` is itself off by up to 1.1e-2 from a 64-bit computation.
 const TONAL: Tolerance = Tolerance {
     absolute: 3e-2,
     relative: 1e-2,
@@ -190,7 +190,7 @@ where
     });
 
     assert_eq!(collected.len(), frames);
-    assert_eq!(streamed.frames(), frames as u64);
+    assert_eq!(streamed.blocks(), frames as u64);
     assert_eq!(
         streamed.coefficients().as_slice(),
         &collected[frames - 1][..]
@@ -266,7 +266,7 @@ fn streams_one_second_in_49_frames_whatever_the_chunks() {
     let expected = feed(&mut whole, &audio);
 
     assert_eq!((audio.len(), expected.len()), (16000, 49));
-    assert_eq!(whole.frames(), 49);
+    assert_eq!(whole.blocks(), 49);
 
     for size in [1, 7, 320, 333, 640, 5000] {
         let mut mfcc = KeywordSpottingMfcc::new(16000);
@@ -284,16 +284,16 @@ fn waits_for_a_full_frame_then_for_each_hop() {
     let mut mfcc = KeywordSpottingMfcc::new(16000);
 
     assert!((0..639).all(|_| mfcc.push(0.25).is_none()));
-    assert_eq!((mfcc.frames(), mfcc.coefficients()), (0, &[0.0; 10]));
+    assert_eq!((mfcc.blocks(), mfcc.coefficients()), (0, &[0.0; 10]));
     assert!(mfcc.push(0.25).is_some());
     assert!((0..319).all(|_| mfcc.push(0.25).is_none()));
     assert!(mfcc.push(0.25).is_some());
-    assert_eq!(mfcc.frames(), 2);
+    assert_eq!(mfcc.blocks(), 2);
 
     // A reset forgets the samples, and keeps the parameters.
     mfcc.reset();
 
-    assert_eq!((mfcc.frames(), mfcc.coefficients()), (0, &[0.0; 10]));
+    assert_eq!((mfcc.blocks(), mfcc.coefficients()), (0, &[0.0; 10]));
     assert!((0..639).all(|_| mfcc.push(0.25).is_none()));
     assert!(mfcc.push(0.25).is_some());
 }

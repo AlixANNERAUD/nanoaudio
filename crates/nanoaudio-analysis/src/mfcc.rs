@@ -16,7 +16,9 @@ pub type KeywordSpottingMfcc = Mfcc<640, 1024, 40, 10>;
 
 /// Computes mel-frequency cepstral coefficients (MFCC) with the `fft` feature, the way `tf.signal` does, in `f32`.
 ///
-/// The type parameters are the number of samples of a frame, `FRAME`, the number of points of the transform, `POINTS`, 256, 512 or 1024 and at least `FRAME`, the number of mel bands, `BANDS`, and the number of coefficients to keep, `COEFFICIENTS`, at most `BANDS`. A type that breaks one of these rules does not compile.
+/// The type parameters are the number of samples of a frame, `FRAME`, the number of points of the transform, `POINTS`, 256, 512 or 1024 and at least `FRAME`, the number of mel bands, `BANDS`, and the number of coefficients to keep, `COEFFICIENTS`, at most `BANDS`. A call to [`new`](Self::new) on a type that breaks one of these rules does not compile.
+///
+/// This documentation calls one window of `FRAME` samples a frame, as `tf.signal` does. [`blocks`](Self::blocks) counts them, as [`Spectrum::blocks`](crate::Spectrum::blocks) counts its windows.
 ///
 /// For each frame, the analyzer does the steps of the training pipeline of the MLPerf Tiny keyword spotting model, which `tf.signal` defines:
 ///
@@ -52,7 +54,7 @@ pub type KeywordSpottingMfcc = Mfcc<640, 1024, 40, 10>;
 /// });
 ///
 /// assert_eq!(count, 49);
-/// assert_eq!(mfcc.frames(), 49);
+/// assert_eq!(mfcc.blocks(), 49);
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mfcc<
@@ -75,7 +77,7 @@ pub struct Mfcc<
     position: usize,
     pending: usize,
     hop: usize,
-    frames: u64,
+    blocks: u64,
     channel: Option<u8>,
 }
 
@@ -96,7 +98,7 @@ where
 
     /// Creates an analyzer for audio at `sample_rate`, with the parameters of the MLPerf Tiny keyword spotting benchmark.
     ///
-    /// The hop is `FRAME / 2` samples, which is 320 for [`KeywordSpottingMfcc`]. The bands go from 20 Hz to 4 kHz, which [`with_band_edges`](Self::with_band_edges) can change, and the log offset is `1e-6`. The upper edge is limited to half the sample rate. The analyzer mixes all channels until [`with_channel`](Self::with_channel) selects one.
+    /// The hop is `FRAME / 2` samples, which is 320 for [`KeywordSpottingMfcc`]. The bands go from 20 Hz to 4 kHz, which [`with_band_edges`](Self::with_band_edges) can change, and the log offset is `1e-6`. The upper edge is limited to half the sample rate: below 8 kHz, the bands of [`KeywordSpottingMfcc`] end lower than in the training pipeline, where `tf.signal` refuses an upper edge above half the sample rate. The analyzer mixes all channels until [`with_channel`](Self::with_channel) selects one.
     ///
     /// A `sample_rate` of 0 counts as 1.
     pub fn new(sample_rate: u32) -> Self {
@@ -114,7 +116,7 @@ where
             position: 0,
             pending: FRAME,
             hop: (FRAME / 2).max(1),
-            frames: 0,
+            blocks: 0,
             channel: None,
         };
 
@@ -182,11 +184,11 @@ where
         self.log_offset
     }
 
-    /// Returns the number of frames completed since the start or the last [`reset`](Self::reset).
+    /// Returns the number of frames of `FRAME` samples completed since the start or the last [`reset`](Self::reset).
     ///
     /// The coefficients change only when it does, so it tells when to read them again.
-    pub const fn frames(&self) -> u64 {
-        self.frames
+    pub const fn blocks(&self) -> u64 {
+        self.blocks
     }
 
     /// Returns the coefficients of the last completed frame, all 0 before the first.
@@ -200,7 +202,7 @@ where
         self.coefficients = [0.0; COEFFICIENTS];
         self.position = 0;
         self.pending = FRAME;
-        self.frames = 0;
+        self.blocks = 0;
     }
 
     /// Returns the coefficients of one frame of `FRAME` samples, without the state of the analyzer.
@@ -225,7 +227,7 @@ where
 
     /// Feeds one sample and returns the coefficients if it completes a frame.
     ///
-    /// The returned slice is the same as [`coefficients`](Self::coefficients).
+    /// The returned array is the same as [`coefficients`](Self::coefficients).
     pub fn push(&mut self, sample: f32) -> Option<&[f32; COEFFICIENTS]> {
         self.samples[self.position] = sample;
         self.position += 1;
@@ -261,7 +263,7 @@ where
         let log_mel = self.spectrum(older, newer);
 
         self.coefficients = self.cepstrum(&log_mel);
-        self.frames += 1;
+        self.blocks += 1;
     }
 
     /// Computes the log-mel spectrum of the frame `first` followed by `second`.
@@ -386,7 +388,7 @@ impl<const FRAME: usize, const POINTS: usize, const BANDS: usize, const COEFFICI
 where
     Points<POINTS>: Size,
 {
-    /// Feeds the sample of the selected channel, or the mean of the channels of `frame`.
+    /// Feeds the sample of the selected channel, or the mean of the channels of `frame`, one sample for each channel.
     #[inline]
     fn analyze(&mut self, frame: &[f32]) {
         let sample = match self.channel {
