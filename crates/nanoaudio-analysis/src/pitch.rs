@@ -55,7 +55,7 @@ pub trait Pitched: Representation + Debug + PartialEq + sealed::Sealed {
     fn difference(window: &[Self::Stored], lagged: &[Self::Stored]) -> f32;
 }
 
-// Fixed averages the channels, dividing by a power of two so that the sum fits 16 bits, and Float sums them. The scale does not matter: YIN normalizes each difference by the mean of the shorter ones.
+// Fixed averages the channels, dividing by a power of two so that the sum of up to eight channels fits 16 bits (more channels saturate), and Float sums them. The scale does not matter: YIN normalizes each difference by the mean of the shorter ones.
 impl Pitched for Fixed {
     type Stored = i16;
     const ZERO: i16 = 0;
@@ -125,7 +125,7 @@ impl Pitched for Float {
 /// | 1024 | 31.3 Hz | 64 ms | 93.9 Hz | 21.3 ms |
 /// | 2048 | 15.6 Hz | 128 ms | 46.9 Hz | 42.7 ms |
 ///
-/// The settings narrow this range: [`lowest`](Self::lowest) and [`highest`](Self::highest) return the frequencies used. The parabola refines the shortest lag like the others, so a tone up to about one lag above the maximum still reads its frequency: up to 1050 Hz with the [voice settings](PitchSettings::VOICE) at 16 kHz. A tone further above reads a subharmonic with a high confidence, for example 600 Hz for 1200 Hz: set the maximum above the highest note. The longest lag is not refined, so a tone at the minimum reads its period rounded to a whole frame.
+/// The settings narrow this range: [`lowest`](Self::lowest) and [`highest`](Self::highest) return the frequencies used. The parabola refines the shortest lag like the others, so a tone up to about one lag above the maximum still reads its frequency: up to 1050 Hz with the [voice settings](PitchSettings::VOICE) at 16 kHz. A tone further above reads the maximum or a subharmonic with a high confidence, for example 1000 Hz for 1080 Hz and 600 Hz for 1200 Hz: set the maximum above the highest note. The longest lag is not refined, so a tone at the minimum reads its period rounded to a whole frame.
 ///
 /// # Accuracy
 ///
