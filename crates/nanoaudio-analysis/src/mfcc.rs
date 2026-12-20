@@ -18,7 +18,7 @@ pub type KeywordSpottingMfcc = Mfcc<640, 1024, 40, 10>;
 ///
 /// The type parameters are the number of samples of a frame, `FRAME`, the number of points of the transform, `POINTS`, 256, 512 or 1024 and at least `FRAME`, the number of mel bands, `BANDS`, and the number of coefficients to keep, `COEFFICIENTS`, at most `BANDS`. A call to [`new`](Self::new) on a type that breaks one of these rules does not compile.
 ///
-/// This documentation calls one window of `FRAME` samples a frame, as `tf.signal` does. [`blocks`](Self::blocks) counts them, as [`Spectrum::blocks`](crate::Spectrum::blocks) counts its windows.
+/// This page calls each window of `FRAME` samples a frame, as `tf.signal` does. [`blocks`](Self::blocks) counts them, as [`Spectrum::blocks`](crate::Spectrum::blocks) counts its windows.
 ///
 /// For each frame, the analyzer does the steps of the training pipeline of the MLPerf Tiny keyword spotting model, which `tf.signal` defines:
 ///
@@ -98,7 +98,7 @@ where
 
     /// Creates an analyzer for audio at `sample_rate`, with the parameters of the MLPerf Tiny keyword spotting benchmark.
     ///
-    /// The hop is `FRAME / 2` samples, which is 320 for [`KeywordSpottingMfcc`]. The bands go from 20 Hz to 4 kHz, which [`with_band_edges`](Self::with_band_edges) can change, and the log offset is `1e-6`. The upper edge is limited to half the sample rate: below 8 kHz, the bands of [`KeywordSpottingMfcc`] end lower than in the training pipeline, where `tf.signal` refuses an upper edge above half the sample rate. The analyzer mixes all channels until [`with_channel`](Self::with_channel) selects one.
+    /// The hop is `FRAME / 2` samples, which is 320 for [`KeywordSpottingMfcc`]. The bands go from 20 Hz to 4 kHz, which [`with_band_edges`](Self::with_band_edges) can change, and the log offset is `1e-6`. The upper edge is limited to half the sample rate, so below 8 kHz the default upper edge of 4 kHz goes down. `tf.signal` refuses an upper edge above half the sample rate, so at these rates no `tf.signal` call gives the same features. The analyzer mixes all channels until [`with_channel`](Self::with_channel) selects one.
     ///
     /// A `sample_rate` of 0 counts as 1.
     pub fn new(sample_rate: u32) -> Self {
@@ -388,7 +388,7 @@ impl<const FRAME: usize, const POINTS: usize, const BANDS: usize, const COEFFICI
 where
     Points<POINTS>: Size,
 {
-    /// Feeds the sample of the selected channel, or the mean of the channels of `frame`, one sample for each channel.
+    /// Feeds the sample of the selected channel, or the mean of the channels, where `frame` holds one sample for each channel.
     #[inline]
     fn analyze(&mut self, frame: &[f32]) {
         let sample = match self.channel {
