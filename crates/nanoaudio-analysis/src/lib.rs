@@ -12,6 +12,7 @@ mod math;
 mod measure;
 #[cfg(feature = "fft")]
 mod mfcc;
+mod onset;
 mod pitch;
 mod sealed;
 mod silence;
@@ -32,6 +33,7 @@ pub use mfcc::*;
 pub use nanoaudio_dsp::{
     Analyzer, Tap, analyze, analyze_bytes, analyze_bytes_using, analyze_using,
 };
+pub use onset::*;
 pub use pitch::*;
 pub use silence::*;
 #[cfg(feature = "fft")]
