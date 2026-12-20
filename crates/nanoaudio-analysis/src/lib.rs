@@ -6,6 +6,8 @@ mod ballistics;
 mod bands;
 mod counter;
 mod diagnostics;
+#[cfg(feature = "fft")]
+mod flux;
 mod goertzel;
 mod level;
 mod math;
@@ -26,6 +28,8 @@ pub use ballistics::*;
 pub use bands::*;
 pub use counter::*;
 pub use diagnostics::*;
+#[cfg(feature = "fft")]
+pub use flux::*;
 pub use goertzel::*;
 pub use level::*;
 pub use measure::*;

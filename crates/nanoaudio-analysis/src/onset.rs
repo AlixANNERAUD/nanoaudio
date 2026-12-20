@@ -605,6 +605,18 @@ pub(crate) mod testing {
         }
     }
 
+    /// Applies a linear attack and a linear release, in frames, to `signal`.
+    #[cfg(feature = "fft")]
+    pub fn envelope(signal: &mut [f32], attack: usize, release: usize) {
+        let length = signal.len();
+
+        for (index, value) in signal.iter_mut().enumerate() {
+            *value *= (index as f32 / attack as f32)
+                .min((length - index) as f32 / release as f32)
+                .min(1.0);
+        }
+    }
+
     /// Runs `detector` over `signal` with one channel in blocks of 256 frames, and returns the onsets in order.
     pub fn detect<R, T, S>(mut detector: OnsetDetector<S>, signal: &[T]) -> Vec<Onset>
     where
