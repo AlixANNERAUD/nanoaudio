@@ -10,6 +10,8 @@ mod goertzel;
 mod level;
 mod math;
 mod measure;
+#[cfg(feature = "fft")]
+mod mfcc;
 mod sealed;
 mod silence;
 #[cfg(feature = "fft")]
@@ -24,6 +26,8 @@ pub use diagnostics::*;
 pub use goertzel::*;
 pub use level::*;
 pub use measure::*;
+#[cfg(feature = "fft")]
+pub use mfcc::*;
 pub use nanoaudio_dsp::{
     Analyzer, Tap, analyze, analyze_bytes, analyze_bytes_using, analyze_using,
 };
