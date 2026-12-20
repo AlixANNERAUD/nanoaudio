@@ -1,12 +1,23 @@
 use core::time::Duration;
 
-use nanoaudio_dsp::{Analyzer, Fixed, Float};
+use nanoaudio_dsp::{Analyzer, Fixed, Float, Representation};
 
 use crate::math;
 
+/// A note or a hit that starts, found by an [`OnsetDetector`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Onset {
+    /// The estimated position of the start, in frames since creation or the last reset.
+    ///
+    /// Divide it by the sample rate to get seconds.
+    pub position: u64,
+    /// The onset strength at the peak, in the unit of the [`OnsetStrength`] source.
+    pub strength: f32,
+}
+
 /// A source of the onset strength envelope: one value for each hop of frames, high where the sound changes.
 ///
-/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] is the source of this crate. `OnsetDetector` picks the peaks of the envelope. A tempo estimator can use the envelope too, for example by autocorrelation: read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
+/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] is the source of this crate. [`OnsetDetector`] picks the peaks of the envelope. A tempo estimator can use the envelope too, for example by autocorrelation: read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
 ///
 /// A source produces at most one value for each frame analyzed. Its values are finite and not negative.
 pub trait OnsetStrength {
@@ -26,7 +37,7 @@ pub trait OnsetStrength {
 
     /// Returns the frame at which the change measured by the value number `index` is assumed to start, counted from 0.
     ///
-    /// It is the position that `OnsetDetector` reports for a peak at that value.
+    /// It is the position that [`OnsetDetector`] reports for a peak at that value.
     fn position(&self, index: u64) -> u64;
 
     /// Returns the offset of the threshold that suits this source, in the unit of its values.
@@ -222,11 +233,501 @@ const fn hop_frames(sample_rate: u32, microseconds: u128) -> u32 {
     }
 }
 
+/// The number of values the peak picking remembers.
+const HISTORY: usize = 32;
+/// The longest window of the peak picking on either side of a value, in hops.
+const LIMIT: u8 = 15;
+/// The number of onsets kept until [`OnsetDetector::next_onset`] reads them.
+const QUEUE: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Peaks {
+    values: [f32; HISTORY],
+    count: u64,
+    last: Option<u64>,
+    before_maximum: u8,
+    after_maximum: u8,
+    before_average: u8,
+    after_average: u8,
+    distance: u32,
+    offset: f32,
+}
+
+impl Peaks {
+    const fn new(offset: f32) -> Self {
+        Self {
+            values: [0.0; HISTORY],
+            count: 0,
+            last: None,
+            before_maximum: 0,
+            after_maximum: 0,
+            before_average: 0,
+            after_average: 0,
+            distance: 1,
+            offset,
+        }
+    }
+
+    fn at(&self, index: u64) -> f32 {
+        self.values[index as usize & (HISTORY - 1)]
+    }
+
+    fn window(&self, candidate: u64, before: u8, after: u8) -> impl Iterator<Item = f32> + '_ {
+        (candidate.saturating_sub(before as u64)..=candidate + after as u64)
+            .map(|index| self.at(index))
+    }
+
+    /// Adds a value and returns the peak that it confirms, if any, as its index and value.
+    ///
+    /// The peak is the value `max(after_maximum, after_average)` hops before the newest one, so that its whole window is known.
+    fn push(&mut self, value: f32) -> Option<(u64, f32)> {
+        let value = if value > 0.0 {
+            value.min(f32::MAX)
+        } else {
+            0.0
+        };
+
+        self.values[self.count as usize & (HISTORY - 1)] = value;
+        self.count += 1;
+
+        let after = self.after_maximum.max(self.after_average) as u64;
+        let candidate = (self.count - 1).checked_sub(after)?;
+        let peak = self.at(candidate);
+
+        if peak <= 0.0
+            || !self
+                .window(candidate, self.before_maximum, self.after_maximum)
+                .all(|other| peak >= other)
+        {
+            return None;
+        }
+
+        let (sum, count) = self
+            .window(candidate, self.before_average, self.after_average)
+            .fold((0.0f32, 0u32), |(sum, count), other| {
+                (sum + other, count + 1)
+            });
+
+        if peak < sum / count as f32 + self.offset {
+            return None;
+        }
+
+        if self
+            .last
+            .is_some_and(|last| candidate - last < self.distance as u64)
+        {
+            return None;
+        }
+
+        self.last = Some(candidate);
+
+        Some((candidate, peak))
+    }
+}
+
+/// Tells when a note or a hit starts, by picking the peaks of an onset strength envelope.
+///
+/// It feeds each frame to an [`OnsetStrength`] source, which produces one value for each hop, and picks the peaks of those values as [`Onset`]s. A value is a peak when:
+///
+/// - it is the largest value of the maximum window, around it;
+/// - it is at least the mean of the values of the average window, around it, plus the offset, so that the threshold follows the level of the envelope;
+/// - it is at least the minimum distance after the last onset, which keeps the first of two close peaks.
+///
+/// This is the peak picking of librosa `onset_detect`, in the style of Böck and Widmer, with a mean threshold. Windows are cut at the start of the signal. A peak needs the values after it, so an onset is reported [`latency`](Self::latency) frames after the peak, plus the delay of the source. Positions are counted in frames since creation or the last [`reset`](Self::reset).
+///
+/// | Setting | Default | Method |
+/// |---|---|---|
+/// | Maximum window | 30 ms before, 30 ms after | [`with_maximum_window`](Self::with_maximum_window) |
+/// | Average window | 100 ms before, 30 ms after | [`with_average_window`](Self::with_average_window) |
+/// | Offset | [`default_offset`](OnsetStrength::default_offset) of the source | [`with_offset`](Self::with_offset) |
+/// | Minimum distance | 50 ms | [`with_minimum_distance`](Self::with_minimum_distance) |
+///
+/// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
+///
+/// The envelope is the series of values of the source, read with [`source`](Self::source).
+///
+/// ```
+/// use nanoaudio_analysis::{EnergyStrength, OnsetDetector, analyze_using};
+/// use nanoaudio_dsp::Float;
+///
+/// let mut detector = OnsetDetector::new(EnergyStrength::new(8000));
+/// let mut samples = [0.0f32; 8000];
+///
+/// for start in [2000, 4000] {
+///     samples[start..start + 8].fill(0.5);
+/// }
+///
+/// analyze_using::<Float, _, _>(&samples, 1, &mut detector).unwrap();
+///
+/// let first = detector.next_onset().unwrap();
+/// assert!(first.position.abs_diff(2000) <= 80);
+/// let second = detector.next_onset().unwrap();
+/// assert!(second.position.abs_diff(4000) <= 80);
+/// assert_eq!(detector.next_onset(), None);
+/// assert_eq!(detector.onsets(), 2);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OnsetDetector<S> {
+    source: S,
+    peaks: Peaks,
+    before_maximum: Duration,
+    after_maximum: Duration,
+    before_average: Duration,
+    after_average: Duration,
+    distance: Duration,
+    seen: u64,
+    onsets: u64,
+    lost: u64,
+    queue: [Onset; QUEUE],
+    head: u8,
+    length: u8,
+}
+
+impl<S: OnsetStrength> OnsetDetector<S> {
+    /// Creates a detector that picks the peaks of `source`, with the default settings.
+    pub fn new(source: S) -> Self {
+        let offset = source.default_offset();
+        let mut detector = Self {
+            source,
+            peaks: Peaks::new(offset),
+            before_maximum: Duration::from_millis(30),
+            after_maximum: Duration::from_millis(30),
+            before_average: Duration::from_millis(100),
+            after_average: Duration::from_millis(30),
+            distance: Duration::from_millis(50),
+            seen: 0,
+            onsets: 0,
+            lost: 0,
+            queue: [Onset::default(); QUEUE],
+            head: 0,
+            length: 0,
+        };
+
+        detector.refresh();
+        detector
+    }
+
+    /// Sets the maximum window: a peak is the largest value from `before` before it to `after` after it.
+    pub fn with_maximum_window(mut self, before: Duration, after: Duration) -> Self {
+        self.before_maximum = before;
+        self.after_maximum = after;
+        self.refresh();
+        self
+    }
+
+    /// Sets the average window: a peak must exceed the mean of the values from `before` before it to `after` after it, plus the offset.
+    pub fn with_average_window(mut self, before: Duration, after: Duration) -> Self {
+        self.before_average = before;
+        self.after_average = after;
+        self.refresh();
+        self
+    }
+
+    /// Sets the offset added to the mean, in the unit of the values of the source. A negative or NaN offset counts as 0.
+    ///
+    /// A larger offset finds fewer and stronger onsets.
+    pub fn with_offset(mut self, offset: f32) -> Self {
+        self.peaks.offset = offset.max(0.0);
+        self
+    }
+
+    /// Sets the least time between two onsets, rounded to the nearest hop, with at least one hop.
+    ///
+    /// A peak closer than that to the last onset is dropped.
+    pub fn with_minimum_distance(mut self, distance: Duration) -> Self {
+        self.distance = distance;
+        self.refresh();
+        self
+    }
+
+    fn refresh(&mut self) {
+        let hops = |duration: Duration| {
+            let hops = duration.as_secs_f64() * self.source.sample_rate() as f64
+                / self.source.hop().max(1) as f64;
+
+            (hops + 0.5) as u32
+        };
+        let limited = |duration: Duration| hops(duration).min(LIMIT as u32) as u8;
+
+        self.peaks.before_maximum = limited(self.before_maximum);
+        self.peaks.after_maximum = limited(self.after_maximum);
+        self.peaks.before_average = limited(self.before_average);
+        self.peaks.after_average = limited(self.after_average);
+        self.peaks.distance = hops(self.distance).max(1);
+    }
+
+    /// Returns the source of the envelope.
+    pub const fn source(&self) -> &S {
+        &self.source
+    }
+
+    /// Returns the offset of the threshold.
+    pub const fn offset(&self) -> f32 {
+        self.peaks.offset
+    }
+
+    /// Returns the number of frames that the detector waits after a peak before it reports the onset.
+    ///
+    /// The source can add a delay of its own.
+    pub fn latency(&self) -> u64 {
+        self.peaks.after_maximum.max(self.peaks.after_average) as u64 * self.source.hop() as u64
+    }
+
+    /// Returns the number of onsets found, read or not.
+    pub const fn onsets(&self) -> u64 {
+        self.onsets
+    }
+
+    /// Returns the number of onsets dropped because the queue was full.
+    pub const fn lost(&self) -> u64 {
+        self.lost
+    }
+
+    /// Returns the number of onsets waiting to be read.
+    pub const fn pending(&self) -> usize {
+        self.length as usize
+    }
+
+    /// Reads the oldest onset that was not read yet.
+    pub fn next_onset(&mut self) -> Option<Onset> {
+        if self.length == 0 {
+            return None;
+        }
+
+        let onset = self.queue[self.head as usize];
+
+        self.head = (self.head + 1) % QUEUE as u8;
+        self.length -= 1;
+
+        Some(onset)
+    }
+
+    /// Forgets every frame analyzed and every onset, keeping the settings.
+    pub fn reset(&mut self) {
+        self.source.reset();
+        self.peaks = Peaks {
+            offset: self.peaks.offset,
+            ..Peaks::new(0.0)
+        };
+        self.refresh();
+        self.seen = 0;
+        self.onsets = 0;
+        self.lost = 0;
+        self.head = 0;
+        self.length = 0;
+    }
+
+    #[inline(never)]
+    fn update(&mut self) {
+        let Some((index, strength)) = self.peaks.push(self.source.strength()) else {
+            return;
+        };
+        let onset = Onset {
+            position: self.source.position(index),
+            strength,
+        };
+
+        self.onsets += 1;
+
+        if self.length as usize == QUEUE {
+            self.head = (self.head + 1) % QUEUE as u8;
+            self.length -= 1;
+            self.lost += 1;
+        }
+
+        self.queue[(self.head as usize + self.length as usize) % QUEUE] = onset;
+        self.length += 1;
+    }
+}
+
+impl<R, S> Analyzer<R> for OnsetDetector<S>
+where
+    R: Representation,
+    S: OnsetStrength + Analyzer<R>,
+{
+    #[inline]
+    fn analyze(&mut self, frame: &[R::Value]) {
+        self.source.analyze(frame);
+
+        let hops = self.source.hops();
+
+        if hops != self.seen {
+            self.seen = hops;
+            self.update();
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod testing {
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use nanoaudio_core::Sample;
+    use nanoaudio_dsp::{Fixed, Float, Representation, analyze_using};
+
     use super::*;
 
-    const RATE: u32 = 8000;
+    pub const RATE: u32 = 8000;
+
+    pub struct Random(pub u64);
+
+    impl Random {
+        pub fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        /// Returns a value from -1 to 1.
+        pub fn signed(&mut self) -> f32 {
+            (self.next() >> 40) as f32 / (1u64 << 23) as f32 - 1.0
+        }
+    }
+
+    /// Adds a sine of `frequency` Hz, with the phase of the frame 0, to `length` frames from `start`.
+    pub fn tone(signal: &mut [f32], start: usize, length: usize, frequency: f32, amplitude: f32) {
+        for (index, value) in signal.iter_mut().enumerate().skip(start).take(length) {
+            let phase = 2.0 * core::f64::consts::PI * frequency as f64 * index as f64 / RATE as f64;
+
+            *value += amplitude * phase.sin() as f32;
+        }
+    }
+
+    /// Adds a burst of 16 frames of noise at `start`.
+    pub fn click(signal: &mut [f32], start: usize, random: &mut Random) {
+        for value in &mut signal[start..start + 16] {
+            *value += 0.5 * random.signed();
+        }
+    }
+
+    /// Runs `detector` over `signal` with one channel in blocks of 256 frames, and returns the onsets in order.
+    pub fn detect<R, T, S>(mut detector: OnsetDetector<S>, signal: &[T]) -> Vec<Onset>
+    where
+        R: Representation,
+        T: Sample,
+        S: OnsetStrength + Analyzer<R>,
+    {
+        let mut onsets = Vec::new();
+
+        for block in signal.chunks(256) {
+            analyze_using::<R, _, _>(block, 1, &mut detector).unwrap();
+            onsets.extend(core::iter::from_fn(|| detector.next_onset()));
+        }
+
+        assert_eq!(detector.lost(), 0);
+
+        onsets
+    }
+
+    /// Converts `signal` to 16 bits.
+    pub fn quantize(signal: &[f32]) -> Vec<i16> {
+        signal
+            .iter()
+            .map(|value| (value * 32767.0) as i16)
+            .collect()
+    }
+
+    pub fn detect_float<S: OnsetStrength + Analyzer<Float>>(
+        detector: OnsetDetector<S>,
+        signal: &[f32],
+    ) -> Vec<Onset> {
+        detect::<Float, _, _>(detector, signal)
+    }
+
+    pub fn detect_fixed<S: OnsetStrength + Analyzer<Fixed>>(
+        detector: OnsetDetector<S>,
+        signal: &[f32],
+    ) -> Vec<Onset> {
+        detect::<Fixed, _, _>(detector, &quantize(signal))
+    }
+
+    /// Checks that `onsets` are within `tolerance` frames of `expected`, one for each.
+    pub fn assert_positions(onsets: &[Onset], expected: &[usize], tolerance: u64) {
+        let positions: Vec<u64> = onsets.iter().map(|onset| onset.position).collect();
+        let near =
+            |(position, expected): (&u64, &usize)| position.abs_diff(*expected as u64) <= tolerance;
+
+        assert!(
+            positions.len() == expected.len() && positions.iter().zip(expected).all(near),
+            "{positions:?} against {expected:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use nanoaudio_core::Format;
+    use nanoaudio_dsp::{Stream, analyze_bytes_using, analyze_using, samples_using};
+
+    use super::testing::*;
+    use super::*;
+
+    /// One hop of `EnergyStrength` at 8 kHz, 10 ms, the tolerance for the position of an onset.
+    const HOP: u64 = 80;
+
+    fn detector() -> OnsetDetector<EnergyStrength> {
+        OnsetDetector::new(EnergyStrength::new(RATE))
+    }
+
+    fn both(signal: &[f32], expected: &[usize]) {
+        assert_positions(&detect_float(detector(), signal), expected, HOP);
+        assert_positions(&detect_fixed(detector(), signal), expected, HOP);
+    }
+
+    #[test]
+    fn finds_clicks_bursts_and_notes_without_silence() {
+        let mut random = Random(1);
+        let mut signal = [[0.0f32; 16000]; 3];
+        let clicks = [2000, 4100, 6333, 9000, 12001, 14500];
+        let bursts = [1600, 4001, 6400, 8800, 11205, 13600];
+        let notes = [1000, 3000, 5000, 7000, 9000, 11000, 13000];
+
+        for start in clicks {
+            click(&mut signal[0], start, &mut random);
+        }
+
+        for start in bursts {
+            tone(&mut signal[1], start, 1200, 440.0, 0.5);
+        }
+
+        // Each note decays by 22 dB before the next one starts, with no silence between.
+        for (note, start) in notes.iter().enumerate() {
+            let mut pluck = [0.0f32; 2000];
+
+            tone(&mut pluck, 0, 2000, 300.0 + 70.0 * note as f32, 0.8);
+
+            for (index, value) in pluck.iter().enumerate() {
+                signal[2][start + index] += value * libm::expf(-(index as f32) / 800.0);
+            }
+        }
+
+        both(&signal[0], &clicks);
+        both(&signal[1], &bursts);
+        both(&signal[2], &notes);
+    }
+
+    #[test]
+    fn steady_sounds_have_no_onset() {
+        let mut random = Random(2);
+        let mut signal = [[0.0f32; 16000]; 4];
+
+        tone(&mut signal[0], 0, 16000, 440.0, 0.5);
+        tone(&mut signal[1], 0, 16000, 1000.0, 1.0);
+        signal[2]
+            .iter_mut()
+            .for_each(|value| *value = 0.3 * random.signed());
+
+        for signal in &signal {
+            both(signal, &[]);
+        }
+    }
 
     #[test]
     fn strength_of_a_step() {
@@ -260,8 +761,34 @@ mod tests {
 
     #[test]
     fn settings() {
-        let source = EnergyStrength::new(RATE);
+        let mut signal = [0.0f32; 8000];
+        let mut random = Random(3);
+        let narrow =
+            || detector().with_maximum_window(Duration::from_millis(10), Duration::from_millis(10));
         let ms = Duration::from_millis;
+
+        click(&mut signal, 2000, &mut random);
+        click(&mut signal, 2240, &mut random);
+
+        assert_positions(&detect_float(detector(), &signal), &[2000], HOP);
+        assert_positions(&detect_float(narrow(), &signal), &[2000], HOP);
+        assert_positions(
+            &detect_float(narrow().with_minimum_distance(ms(20)), &signal),
+            &[2000, 2240],
+            HOP,
+        );
+        assert!(detect_float(detector().with_offset(1000.0), &signal).is_empty());
+
+        assert_eq!(detector().with_offset(f32::NAN).offset(), 0.0);
+        assert_eq!(detector().offset(), 3.0);
+        assert_eq!(detector().latency(), 3 * HOP);
+        assert_eq!(narrow().with_average_window(ms(10), ms(0)).latency(), HOP);
+        assert_eq!(
+            narrow().with_maximum_window(ms(0), ms(5000)).latency(),
+            15 * HOP
+        );
+
+        let source = EnergyStrength::new(RATE);
 
         assert_eq!(source.with_hop(ms(25)).hop(), 200);
         assert_eq!(source.with_hop(ms(0)).hop(), 1);
@@ -269,6 +796,174 @@ mod tests {
         assert_eq!(EnergyStrength::new(0).sample_rate(), 1);
         assert_eq!(source.with_floor(f32::NAN).floor(), -80.0);
         assert_eq!(source.with_floor(-1e9).floor(), -200.0);
-        assert_eq!(source.default_offset(), 3.0);
+    }
+
+    #[test]
+    fn a_full_queue_drops_the_oldest() {
+        let mut random = Random(4);
+        let mut signal = [0.0f32; 40000];
+        let starts: Vec<usize> = (1..=12).map(|index| index * 3000).collect();
+        let mut detector = detector();
+
+        for start in &starts {
+            click(&mut signal, *start, &mut random);
+        }
+
+        analyze_using::<Float, _, _>(&signal, 1, &mut detector).unwrap();
+
+        assert_eq!(
+            (detector.onsets(), detector.lost(), detector.pending()),
+            (12, 4, 8)
+        );
+
+        for start in &starts[4..] {
+            assert!(
+                detector
+                    .next_onset()
+                    .unwrap()
+                    .position
+                    .abs_diff(*start as u64)
+                    <= HOP
+            );
+        }
+
+        assert_eq!(detector.next_onset(), None);
+
+        detector.reset();
+        analyze_using::<Float, _, _>(&signal[..4000], 1, &mut detector).unwrap();
+        assert_eq!(
+            (detector.onsets(), detector.lost(), detector.pending()),
+            (1, 0, 1)
+        );
+    }
+
+    /// Picks the peaks of `values` at once, as librosa `peak_pick` does.
+    fn reference(values: &[f32], peaks: &Peaks) -> Vec<(u64, f32)> {
+        let after = peaks.after_maximum.max(peaks.after_average) as usize;
+        let mut found: Vec<(u64, f32)> = Vec::new();
+
+        for index in 0..values.len().saturating_sub(after) {
+            let window = |before: u8, after: u8| {
+                &values[index.saturating_sub(before as usize)..=index + after as usize]
+            };
+            let average = window(peaks.before_average, peaks.after_average);
+            let mean = average.iter().fold(0.0, |sum, value| sum + value) / average.len() as f32;
+            let value = values[index];
+            let far = |(last, _): &(u64, f32)| index as u64 - last >= peaks.distance as u64;
+
+            if value > 0.0
+                && window(peaks.before_maximum, peaks.after_maximum)
+                    .iter()
+                    .all(|other| value >= *other)
+                && value >= mean + peaks.offset
+                && found.last().is_none_or(far)
+            {
+                found.push((index as u64, value));
+            }
+        }
+
+        found
+    }
+
+    #[test]
+    fn peak_picking_matches_a_batch_reference() {
+        let mut random = Random(5);
+
+        for round in 0..if cfg!(miri) { 10 } else { 300 } {
+            let mut window = || (random.next() % 16) as u8;
+            let mut peaks = Peaks {
+                before_maximum: window(),
+                after_maximum: window(),
+                before_average: window(),
+                after_average: window(),
+                distance: 1 + (random.next() % 12) as u32,
+                ..Peaks::new((random.next() % 4) as f32 * 0.25)
+            };
+            let values: Vec<f32> = (0..200 + round)
+                .map(|_| match random.next() % 4 {
+                    0 => 0.0,
+                    1 => (random.next() % 5) as f32,
+                    _ => 8.0 * random.signed().abs() * random.signed().abs(),
+                })
+                .collect();
+            let expected = reference(&values, &peaks);
+            let found: Vec<_> = values
+                .iter()
+                .filter_map(|value| peaks.push(*value))
+                .collect();
+
+            assert_eq!(found, expected, "round {round}");
+        }
+    }
+
+    #[test]
+    fn any_input_is_safe() {
+        let mut random = Random(6);
+        let specials = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+        ];
+
+        for channels in 0..=9usize {
+            let mut float = detector().with_offset(0.0);
+            let mut fixed = detector().with_offset(0.0);
+
+            for _ in 0..2000 {
+                let floats: Vec<f32> = (0..channels)
+                    .map(|_| match random.next() % 3 {
+                        0 => specials[(random.next() % 5) as usize],
+                        _ => 3.0 * random.signed(),
+                    })
+                    .collect();
+                let integers: Vec<i32> = (0..channels)
+                    .map(|_| {
+                        [i32::MIN, i32::MAX, random.next() as i32][(random.next() % 3) as usize]
+                    })
+                    .collect();
+
+                Analyzer::<Float>::analyze(&mut float, &floats);
+                Analyzer::<Fixed>::analyze(&mut fixed, &integers);
+
+                for detector in [&float, &fixed] {
+                    assert!((0.0..=f32::MAX).contains(&detector.source().strength()));
+                }
+            }
+
+            while let Some(onset) = float.next_onset() {
+                assert!((0.0..=f32::MAX).contains(&onset.strength));
+            }
+        }
+    }
+
+    #[test]
+    fn works_in_a_pipeline_and_on_bytes() {
+        let mut signal = [0.0f32; 8000];
+        let mut output = [0.0f32; 8000];
+        let mut tapped = detector();
+        let mut sliced = detector();
+
+        click(&mut signal, 3000, &mut Random(7));
+
+        samples_using::<Float, _>(&signal, 1)
+            .unwrap()
+            .tap(&mut tapped)
+            .write_samples(&mut output);
+
+        assert_eq!(output, signal);
+        assert_positions(&[tapped.next_onset().unwrap()], &[3000], HOP);
+
+        let bytes: Vec<u8> = quantize(&signal)
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+
+        assert_eq!(
+            analyze_bytes_using::<Fixed, _>(&bytes, Format::I16, 1, &mut sliced),
+            Ok(8000)
+        );
+        assert_positions(&[sliced.next_onset().unwrap()], &[3000], HOP);
     }
 }
