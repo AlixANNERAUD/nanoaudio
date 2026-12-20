@@ -17,7 +17,7 @@ pub struct Onset {
 
 /// A source of the onset strength envelope: one value for each hop of frames, high where the sound changes.
 ///
-/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] is the source of this crate. [`OnsetDetector`] picks the peaks of the envelope. [`TempoEstimator`](crate::TempoEstimator) estimates the tempo from the autocorrelation of the envelope. Other analyzers can read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
+/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] and, with the `fft` feature, [`SpectralFlux`](crate::SpectralFlux) are the two sources of this crate. [`OnsetDetector`] picks the peaks of the envelope. [`TempoEstimator`](crate::TempoEstimator) estimates the tempo from the autocorrelation of the envelope. Other analyzers can read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
 ///
 /// A source produces at most one value for each frame analyzed. Its values are finite and not negative.
 pub trait OnsetStrength {
@@ -50,11 +50,11 @@ pub trait OnsetStrength {
 const LEVEL_CEILING: f32 = 100.0;
 const LEVEL_FLOOR: f32 = -200.0;
 
-/// Measures how fast the level rises, an onset strength for sounds that start louder than the sound before.
+/// Measures how fast the level rises, an onset strength for sounds that start louder than the sound before, with no `fft` feature.
 ///
 /// It cuts the signal into blocks of one hop, 10 ms by default. The value of a block is the rise of its level in dB over the block before, or 0 when the level falls or stays. The level is the RMS of all channels in dBFS, not lower than the floor, -80 dBFS by default, so that digital silence and noise below the floor count as the same level. The first block has no block before and its value is 0. The block of the value number `k` covers one hop of frames from `k` times the hop, and the position of that value is the middle of the block, `k` times the hop plus half a hop. On clicks, tone bursts and plucked notes with silence or a quiet decay before them, the reported position is within half a hop of the true start. When a sound starts over a background, the largest rise can come in the block after the start. A tone of amplitude 0.1 over uniform noise of amplitude 0.05, about 8 dB louder than the noise, gave an error of 60 frames at 8 kHz and 80 frames per hop, 0.75 hop after the start. A sound quieter than its background raises the level by less than the default offset, so it is mostly missed.
 ///
-/// It sees only changes of level. A note that starts at the level of the note before, for example a new pitch on a steady tone, has no rise. For percussion, plucked or struck notes, and any sound that decays before the next one, this source is enough. It needs no FFT, so it suits small targets.
+/// It sees only changes of level. A note that starts at the level of the note before, for example a new pitch on a steady tone, has no rise. Use [`SpectralFlux`](crate::SpectralFlux) for those, at the cost of an FFT for each hop. For percussion, plucked or struck notes, and any sound that decays before the next one, this source is enough. It is the one for targets with no room for an FFT.
 ///
 /// In [`Fixed`], each frame costs one 32-bit multiply for each channel and no floating point. It rounds each sample to 16 bits first, so a level below about -96 dBFS reads as digital silence, whatever the floor. A block costs one division and one logarithm in `f32`. In [`Float`], NaN counts as silence and infinity as a level of +100 dBFS.
 ///
@@ -335,7 +335,7 @@ impl Peaks {
 /// - it is at least the mean of the values of the average window, around it, plus the offset, so that the threshold follows the level of the envelope;
 /// - it is at least the minimum distance after the last onset, which keeps the first of two close peaks.
 ///
-/// This is the peak picking rule of librosa `util.peak_pick`, which `onset_detect` calls: a local maximum, at least the local mean plus an offset, a minimum distance after the last peak, windows cut at the start of the signal. Each window here reaches from `before` hops before the peak to `after` hops after it. The defaults differ, because this detector works on a stream, with no scaling of the whole envelope. librosa scales the envelope to 0 to 1 and uses an offset of 0.07, a maximum window of 30 ms before and no frame after, an average window of 100 ms before and 100 ms after, and a wait of 30 ms. Here the offset is in the unit of the source, the two windows reach 30 ms after the peak, so that the latency is 30 ms and not 100 ms, and the minimum distance is 50 ms. A peak needs the values after it, so an onset is reported [`latency`](Self::latency) frames after the peak, plus the delay of the source. Positions are counted in frames since creation or the last [`reset`](Self::reset).
+/// This is the peak picking rule of librosa `util.peak_pick`, which `onset_detect` calls: a local maximum, at least the local mean plus an offset, a minimum distance after the last peak, windows cut at the start of the signal. Each window here reaches from `before` hops before the peak to `after` hops after it. The defaults differ, because this detector works on a stream, with no scaling of the whole envelope. librosa scales the envelope to 0 to 1 and uses an offset of 0.07, a maximum window of 30 ms before and no frame after, an average window of 100 ms before and 100 ms after, and a wait of 30 ms. Here the offset is in the unit of the source, the two windows reach 30 ms after the peak, so that the latency is 30 ms and not 100 ms, and the minimum distance is 50 ms. A peak needs the values after it, so an onset is reported [`latency`](Self::latency) frames after the peak, plus the delay of the source, which is half its window for a spectral source. Positions are counted in frames since creation or the last [`reset`](Self::reset).
 ///
 /// | Setting | Default | Method |
 /// |---|---|---|
@@ -346,7 +346,12 @@ impl Peaks {
 ///
 /// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. The maximum window reaches at least one hop on each side, so that a long hop does not make two neighbouring values both peaks. The average window reaches at least one hop before the peak, so that the mean is not the peak itself. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
 ///
-/// The envelope is the series of values of the source, read with [`source`](Self::source).
+/// The envelope is the series of values of the source, read with [`source`](Self::source). Choose the source with this table.
+///
+/// | Source | Finds | Needs | Cost for each hop |
+/// |---|---|---|---|
+/// | [`EnergyStrength`] | A level that rises: percussion, plucked or struck notes, speech | Nothing | One logarithm |
+/// | [`SpectralFlux`](crate::SpectralFlux) | Also a new pitch or timbre at a steady level | The `fft` feature | One FFT and one logarithm for each bin |
 ///
 /// ```
 /// use nanoaudio_analysis::{EnergyStrength, OnsetDetector, analyze_using};
