@@ -112,7 +112,7 @@ impl Pitched for Float {
 ///
 /// It analyzes one selected channel or the mix of all channels, and estimates the pitch of the last `N` frames once every hop, `N / 2` frames by default. YIN (de Cheveigné and Kawahara, 2002) compares a window of the first `N / 2` frames of the block with the same window delayed by each lag up to the longest period. It normalizes each difference by its mean over the shorter lags, takes the first local minimum below the threshold, and refines it with a parabola through its neighbours. When no lag goes below the threshold, the block is unvoiced and [`frequency`](Self::frequency) returns `None`. The confidence is 1 minus the normalized difference at the chosen lag, or at the deepest lag of an unvoiced block. It is near 1 for a clean periodic sound and near 0 for noise and silence.
 ///
-/// It follows `librosa.yin` 0.10 with `center=False` and a window of `N / 2`, except that the window starts on the first frame of the block instead of the second, and that unvoiced blocks return no frequency. From 0.11, librosa compares the whole block instead of a fixed window.
+/// It follows `librosa.yin` 0.10 with `center=False` and a window of `N / 2`, except that the window starts on the first frame of the block instead of the second, that it refines the shortest lag too, and that unvoiced blocks return no frequency. From 0.11, librosa compares the whole block instead of a fixed window.
 ///
 /// # Range and latency
 ///
@@ -124,7 +124,7 @@ impl Pitched for Float {
 /// | 1024 | 31.3 Hz | 64 ms | 93.9 Hz | 21.3 ms |
 /// | 2048 | 15.6 Hz | 128 ms | 46.9 Hz | 42.7 ms |
 ///
-/// The settings narrow this range: [`lowest`](Self::lowest) and [`highest`](Self::highest) return the frequencies used.
+/// The settings narrow this range: [`lowest`](Self::lowest) and [`highest`](Self::highest) return the frequencies used. The parabola refines the shortest lag like the others, so a tone up to about one lag above the maximum still reads its frequency: up to 1050 Hz with the [voice settings](PitchSettings::VOICE) at 16 kHz. A tone further above reads a subharmonic with a high confidence, for example 600 Hz for 1200 Hz: set the maximum above the highest note. The longest lag is not refined, so a tone at the minimum reads its period rounded to a whole frame.
 ///
 /// # Accuracy
 ///
@@ -350,8 +350,7 @@ impl<R: Pitched, const N: usize> PitchDetector<R, N> {
             Some((lag, before, at, after)) => {
                 let curvature = after + before - 2.0 * at;
                 let slope = (after - before) / 2.0;
-                let edge = lag == shortest || lag == longest;
-                let shift = if edge || slope.abs() >= curvature.abs() {
+                let shift = if lag == longest || slope.abs() >= curvature.abs() {
                     0.0
                 } else {
                     -slope / curvature
@@ -599,12 +598,33 @@ mod tests {
         assert!(cents(loud.frequency().unwrap(), 250.0) < 1.0);
     }
 
+    fn refines_the_edges<R: Pitched>() {
+        for (frequency, read, tolerance) in [
+            (980.0, 980.0, 3.0),
+            (1030.0, 1030.0, 1.5),
+            (1200.0, 600.0, 1.0),
+        ] {
+            let tone = signal(16000.0, &[(frequency, 0.5)], 0.0);
+
+            for (read_frequency, confidence) in
+                estimates(PitchDetector::<R, 1024>::new(16000), &tone)
+            {
+                assert!(
+                    cents(read_frequency.unwrap(), read) < tolerance,
+                    "{frequency}"
+                );
+                assert!(confidence > 0.9, "{frequency}");
+            }
+        }
+    }
+
     #[test]
     fn fixed() {
         matches_librosa::<Fixed>();
         reports_unvoiced::<Fixed>();
         handles_channels::<Fixed>();
         handles_edges::<Fixed>();
+        refines_the_edges::<Fixed>();
     }
 
     #[test]
@@ -613,6 +633,7 @@ mod tests {
         reports_unvoiced::<Float>();
         handles_channels::<Float>();
         handles_edges::<Float>();
+        refines_the_edges::<Float>();
     }
 
     #[test]
