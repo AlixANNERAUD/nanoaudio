@@ -55,6 +55,7 @@ pub trait Pitched: Representation + Debug + PartialEq + sealed::Sealed {
     fn difference(window: &[Self::Stored], lagged: &[Self::Stored]) -> f32;
 }
 
+// Fixed averages the channels, dividing by a power of two so that the sum fits 16 bits, and Float sums them. The scale does not matter: YIN normalizes each difference by the mean of the shorter ones.
 impl Pitched for Fixed {
     type Stored = i16;
     const ZERO: i16 = 0;
@@ -116,7 +117,7 @@ impl Pitched for Float {
 ///
 /// # Range and latency
 ///
-/// The longest period fits `N / 2 - 1` frames, so the lowest frequency is `sample_rate / (N / 2 - 1)`, and an estimate covers the `N` frames before it:
+/// The longest period fits `(N - 1) / 2` frames, rounded down, so the lowest frequency is `sample_rate / ((N - 1) / 2)`, and an estimate covers the `N` frames before it:
 ///
 /// | `N` | Lowest at 16 kHz | Latency at 16 kHz | Lowest at 48 kHz | Latency at 48 kHz |
 /// |---|---|---|---|---|
@@ -131,6 +132,8 @@ impl Pitched for Float {
 /// On the synthetic tones of its tests, with `N` = 1024, it reads within 0.2 cents of the fundamental from 65 to 330 Hz at 16 kHz, also when the fundamental is 5 to 8 times weaker than the second harmonic. The parabola errs more as the period gets shorter: 0.4 cents at 440 Hz, 2.6 cents at 880 Hz and 6 cents at 1318.5 Hz at 16 kHz, and 0.5 cents at 1000 Hz at 44.1 kHz. With white noise 14 dB below a 330 Hz tone, it reads within 11 cents. White noise alone is unvoiced, with a confidence below 0.2.
 ///
 /// # Cost
+///
+/// The whole estimate runs in the one [`analyze`](Analyzer::analyze) call that completes a block, and the other calls only store a frame. On a microcontroller, run the detector outside the audio interrupt, for example in a lower-priority task that reads a buffer filled by the interrupt.
 ///
 /// The detector holds `N` values, `i16` with [`Fixed`] and `f32` with [`Float`], and a few more fields. Each frame costs a copy, and each estimate a move of the `N - hop` values it keeps. Each estimate computes the difference for each lag from 1 to the chosen one, or to the longest period when the block is unvoiced: `N / 2` subtractions, multiplications and additions per lag, so at most `N / 2 · sample_rate / minimum`. Unvoiced blocks are the most expensive: noise and silence cost the full search. With [`Fixed`], these are 32-bit integer operations with a 64-bit sum, and only the normalization uses `f32`, a few operations per lag.
 ///
@@ -180,7 +183,7 @@ impl<R: Pitched, const N: usize> PitchDetector<R, N> {
 
     /// Creates a detector with `settings` for a signal at `sample_rate` Hz, at least 1, with a hop of `N / 2` frames.
     ///
-    /// The shortest period is the maximum frequency's period rounded down, at least 1 frame, and the longest the minimum frequency's period rounded up, at most `N / 2 - 1` frames. A minimum at or below 0 Hz, or NaN, gives the longest period the block allows. `N` must be at least 4.
+    /// The shortest period is the maximum frequency's period rounded down, at least 1 frame, and the longest the minimum frequency's period rounded up, at most `(N - 1) / 2` frames. A minimum at or below 0 Hz, or NaN, gives the longest period the block allows. `N` must be at least 4.
     ///
     /// It mixes all channels until [`with_channel`](Self::with_channel) selects one.
     pub fn with_settings(sample_rate: u32, settings: PitchSettings) -> Self {
@@ -512,7 +515,7 @@ mod tests {
         let noise = estimates(PitchDetector::<R, 1024>::new(16000), &noise);
 
         assert!(noise.iter().all(|(frequency, _)| frequency.is_none()));
-        assert!(noise.iter().all(|(_, confidence)| *confidence < 0.25));
+        assert!(noise.iter().all(|(_, confidence)| *confidence < 0.2));
     }
 
     fn handles_channels<R: Pitched>() {
@@ -618,6 +621,45 @@ mod tests {
         }
     }
 
+    fn follows_a_note<R: Pitched>() {
+        let region = if cfg!(miri) { 1024 } else { 4096 };
+        let tone = signal(16000.0, &[(250.0, 0.5)], 0.0);
+        let mut detector = PitchDetector::<R, 1024>::new(16000);
+        let mut voiced = 0;
+
+        for index in 0..3 * region {
+            let sample = if (region..2 * region).contains(&index) {
+                tone[index % 1024]
+            } else {
+                0
+            };
+            let blocks = detector.blocks();
+
+            detector.analyze(&[R::from_sample(sample)]);
+
+            if detector.blocks() == blocks {
+                continue;
+            }
+
+            let (start, end) = (index + 1 - 1024, index + 1);
+
+            if start >= region && end <= 2 * region {
+                let period = detector.period().unwrap();
+
+                assert!(detector.is_voiced());
+                assert!((period - 64.0).abs() < 0.01, "{period}");
+                assert_eq!(detector.frequency(), Some(16000.0 / period));
+                voiced += 1;
+            } else if end <= region || start >= 2 * region {
+                assert!(!detector.is_voiced());
+                assert_eq!((detector.period(), detector.frequency()), (None, None));
+                assert_eq!(detector.confidence(), 0.0);
+            }
+        }
+
+        assert_eq!(voiced, (region - 1024) / 512 + 1);
+    }
+
     #[test]
     fn fixed() {
         matches_librosa::<Fixed>();
@@ -625,6 +667,7 @@ mod tests {
         handles_channels::<Fixed>();
         handles_edges::<Fixed>();
         refines_the_edges::<Fixed>();
+        follows_a_note::<Fixed>();
     }
 
     #[test]
@@ -634,6 +677,7 @@ mod tests {
         handles_channels::<Float>();
         handles_edges::<Float>();
         refines_the_edges::<Float>();
+        follows_a_note::<Float>();
     }
 
     #[test]
