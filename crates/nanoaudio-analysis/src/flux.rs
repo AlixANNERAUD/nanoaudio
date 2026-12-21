@@ -1,18 +1,39 @@
 use nanoaudio_dsp::{Analyzer, Fixed, Float};
 
-use crate::{OnsetStrength, Points, Size, Spectral, Spectrum};
+use crate::{Bars, OnsetStrength, Points, Size, Spectral, Spectrum};
+
+/// The number of bars that [`SpectralFlux`] groups the bins into.
+const BARS: usize = 32;
+/// The lowest and highest frequencies of the bars, in Hz, before the clamp of [`Spectrum::bars`].
+const LOWEST: f32 = 50.0;
+const HIGHEST: f32 = 16000.0;
+const DEFAULT_FLOOR: f32 = -60.0;
 
 /// Measures how much of the spectrum rises, an onset strength for any sound that starts, with the `fft` feature.
 ///
-/// It transforms the signal with a [`Spectrum`] of `N` points, 256, 512 or 1024, every hop, `N / 2` frames by default. The level of each bin is in dBFS, not lower than the floor, -60 dBFS by default. The value of a hop is the mean over the bins of the rise of the level since the hop before, in dB, or 0 for a bin that falls or stays. A steady sound, however loud, gives 0, and so does the sound that fades. A click or a noise burst that starts from silence gives the rise of the whole spectrum, and a note gives the rise of its harmonics only. The first hop has no hop before and its value is 0.
+/// It transforms the signal with a [`Spectrum`] of `N` points, 256, 512 or 1024, every hop, `N / 2` frames by default. It groups the bins into 32 bars spaced logarithmically from 50 Hz to the lower of 16 kHz and half the sample rate, with [`Spectrum::bars`], so that a tone is the same part of the bars whatever `N` is. The level of a bar is the level of its loudest bin in dBFS, not lower than the floor, -60 dBFS by default. The value of a hop is the mean over the bars of the rise of the level since the hop before, in dB, or 0 for a bar that falls or stays. A steady sound, however loud, gives 0, and so does the sound that fades. A click or a noise burst that starts from silence gives the rise of every bar, and a note gives the rise of the bars of its harmonics only, about 1 to 3 bars for a pure tone. The first hop has no hop before and its value is 0.
 ///
-/// Steady white noise is the worst case: its bins fluctuate, and the value is about 3 dB, with peaks up to 4.6 dB. The default offset of an [`OnsetDetector`](crate::OnsetDetector) for this source is 1.5 dB, which finds a note that starts on a quiet background, and gave one false onset in 20 s of white noise. An offset of 2 dB or more gave none.
+/// It finds what [`EnergyStrength`](crate::EnergyStrength) misses: a new pitch at the level of the pitch before, a change of timbre, a note that starts over a chord. The window of the transform hides the exact start, so the position of a value is the middle of its window, `N / 2` frames before the end of the block. In the tests, the reported position of clicks, tone bursts and pitch changes is within `N / 2` frames of the true start.
 ///
-/// It finds what [`EnergyStrength`](crate::EnergyStrength) misses: a new pitch at the level of the pitch before, a change of timbre, a note that starts over a chord. The window of the transform hides the exact start, so the position of a value is the middle of its window, `N / 2` frames before the end of the block. On synthetic clicks, tone bursts and pitch changes, a reported position was within `N / 3` frames of the true start.
+/// # Default offset and measurements
+///
+/// The mean over the bars makes a pure tone weak: a tone that starts from silence raises 1 to 3 bars of 32. The value of a hop also varies more for a smaller `N`, because a bar groups fewer bins. [`default_offset`](OnsetStrength::default_offset) is therefore 3.0 for 256 and 512 points and 2.0 for 1024 points. It is chosen so that white noise gives almost no false onset, not to find the quietest tone. Lower it with [`OnsetDetector::with_offset`](crate::OnsetDetector::with_offset) to find more onsets, and use [`EnergyStrength`](crate::EnergyStrength) for a tone that starts from silence.
+///
+/// The table gives the onsets found, out of 50, for 50 tone bursts of 250 ms with a rise of 5 ms, at the peak level in dBFS, for 50 clicks of 1 ms at the amplitude of the first column, and the false onsets in 60 s of white noise. It uses the default offset and the default hop, at 16 kHz with `Float`.
+///
+/// | `N` | Tone -6 dBFS | -12 dBFS | -20 dBFS | -30 dBFS | Click 0.5 | 0.05 | 0.005 | Noise 0.3 | Noise 0.01 |
+/// | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+/// | 256 | 28 | 14 | 7 | 1 | 50 | 23 | 0 | 76 false | 0 false |
+/// | 512 | 16 | 7 | 2 | 0 | 50 | 0 | 0 | 5 false | 0 false |
+/// | 1024 | 21 | 11 | 3 | 0 | 50 | 0 | 0 | 0 false | 0 false |
+///
+/// A found onset is one within `N / 2 + 128` frames of the true start. Each tone burst has another frequency. At the same levels, [`EnergyStrength`](crate::EnergyStrength) with its defaults found 50 of 50 bursts and 50 of 50 clicks, with no false onset in the noise.
+///
+/// The measurement is one run of a test program on 2026-12-21 and is not a guarantee for other signals. Other values of the offset change the result a lot: with `N` of 256 and an offset of 1.0, 50 of 50 bursts at -6 dBFS are found, with 21 false onsets in the bursts and 660 in the noise of 0.3.
 ///
 /// # Cost
 ///
-/// It takes the memory and the time of its [`Spectrum`], plus `N / 2 + 1` values of `f32` and one logarithm for each bin of each hop.
+/// It takes the memory and the time of its [`Spectrum`], plus 32 values of `f32` for the bars, and one logarithm for each bar of each hop.
 ///
 /// ```
 /// use nanoaudio_analysis::{OnsetStrength, SpectralFlux, analyze_using};
@@ -36,7 +57,8 @@ where
     Points<N>: Size,
 {
     spectrum: Spectrum<R, N>,
-    previous: <Points<N> as Size>::Bins<f32>,
+    bars: Bars<BARS>,
+    previous: [f32; BARS],
     floor: f32,
     strength: f32,
 }
@@ -47,10 +69,13 @@ where
 {
     /// Creates a source for audio at `sample_rate`, with a hop of `N / 2` frames and a floor of -60 dBFS.
     pub fn new(sample_rate: u32) -> Self {
+        let spectrum = Spectrum::new(sample_rate).with_hop(N as u16 / 2);
+
         Self {
-            spectrum: Spectrum::new(sample_rate).with_hop(N as u16 / 2),
-            previous: Points::<N>::bins(0.0),
-            floor: -60.0,
+            bars: spectrum.bars(LOWEST, HIGHEST),
+            spectrum,
+            previous: [0.0; BARS],
+            floor: DEFAULT_FLOOR,
             strength: 0.0,
         }
     }
@@ -64,16 +89,20 @@ where
         self
     }
 
-    /// Sets the lowest level of a bin, in dBFS, and the default if `floor` is NaN.
+    /// Sets the lowest level of a bar, in dBFS, clamped to -200 and +100 dBFS, and the default if `floor` is NaN.
     ///
-    /// A bin that rises from below the floor counts as a rise from the floor, so that the noise of a quiet passage gives no value. Call it before analyzing: it forgets every frame analyzed.
+    /// A bar that rises from below the floor counts as a rise from the floor, so that the noise of a quiet passage gives no value. Call it before analyzing: it forgets every frame analyzed.
     pub fn with_floor(mut self, floor: f32) -> Self {
-        self.floor = if floor.is_nan() { -60.0 } else { floor };
+        self.floor = if floor.is_nan() {
+            DEFAULT_FLOOR
+        } else {
+            floor.clamp(-200.0, 100.0)
+        };
         self.reset();
         self
     }
 
-    /// Returns the lowest level of a bin, in dBFS.
+    /// Returns the lowest level of a bar, in dBFS.
     pub const fn floor(&self) -> f32 {
         self.floor
     }
@@ -83,26 +112,17 @@ where
         &self.spectrum
     }
 
-    fn rise(
-        previous: &mut <Points<N> as Size>::Bins<f32>,
-        floor: f32,
-        first: bool,
-        decibels: impl Iterator<Item = f32>,
-    ) -> f32 {
+    fn rise(previous: &mut [f32; BARS], floor: f32, first: bool, decibels: [f32; BARS]) -> f32 {
         let mut sum = 0.0f32;
 
-        for (previous, decibel) in previous.as_mut().iter_mut().zip(decibels) {
+        for (previous, decibel) in previous.iter_mut().zip(decibels) {
             let level = decibel.max(floor);
 
             sum += (level - *previous).max(0.0);
             *previous = level;
         }
 
-        if first {
-            0.0
-        } else {
-            (sum / Spectrum::<R, N>::BINS as f32).min(f32::MAX)
-        }
+        if first { 0.0 } else { sum / BARS as f32 }
     }
 }
 
@@ -127,16 +147,18 @@ where
     }
 
     fn position(&self, index: u64) -> u64 {
-        index * self.spectrum.hop() as u64 + N as u64 / 2
+        index
+            .saturating_mul(self.spectrum.hop() as u64)
+            .saturating_add(N as u64 / 2)
     }
 
     fn default_offset(&self) -> f32 {
-        1.5
+        if N >= 1024 { 2.0 } else { 3.0 }
     }
 
     fn reset(&mut self) {
         self.spectrum.reset();
-        self.previous = Points::<N>::bins(0.0);
+        self.previous = [0.0; BARS];
         self.strength = 0.0;
     }
 }
@@ -152,12 +174,9 @@ where
         self.spectrum.analyze(frame);
 
         if self.spectrum.blocks() != blocks {
-            self.strength = Self::rise(
-                &mut self.previous,
-                self.floor,
-                blocks == 0,
-                self.spectrum.decibels(),
-            );
+            let decibels = self.spectrum.bar_decibels(&self.bars);
+
+            self.strength = Self::rise(&mut self.previous, self.floor, blocks == 0, decibels);
         }
     }
 }
@@ -173,12 +192,9 @@ where
         self.spectrum.analyze(frame);
 
         if self.spectrum.blocks() != blocks {
-            self.strength = Self::rise(
-                &mut self.previous,
-                self.floor,
-                blocks == 0,
-                self.spectrum.decibels(),
-            );
+            let decibels = self.spectrum.bar_decibels(&self.bars);
+
+            self.strength = Self::rise(&mut self.previous, self.floor, blocks == 0, decibels);
         }
     }
 }
@@ -216,15 +232,12 @@ mod tests {
     {
         let (signal, starts) = clicks::<N>();
         let tolerance = N as u64 / 2;
-        // The window lasts 32 ms for every size, so that the windows of the peak picking, in milliseconds, hold the same number of hops.
-        let rate = N as u32 * 125 / 4;
-
         let float = detect_float(
-            OnsetDetector::new(SpectralFlux::<Float, N>::new(rate)),
+            OnsetDetector::new(SpectralFlux::<Float, N>::new(RATE)),
             &signal,
         );
         let fixed = detect_fixed(
-            OnsetDetector::new(SpectralFlux::<Fixed, N>::new(rate)),
+            OnsetDetector::new(SpectralFlux::<Fixed, N>::new(RATE)),
             &signal,
         );
 
@@ -298,9 +311,10 @@ mod tests {
             let detector = || {
                 let detector = OnsetDetector::new(SpectralFlux::<Float, 256>::new(RATE));
 
-                // White noise has a flux of about 3, with peaks up to 4.6.
+                // White noise has a flux of about 2 with peaks up to 7.5 at 256 points: the default offset
+                // finds a few onsets in 60 s of it, and none in one second.
                 if index == 3 {
-                    detector.with_offset(2.0)
+                    detector.with_offset(8.0)
                 } else {
                     detector
                 }
@@ -319,14 +333,18 @@ mod tests {
 
         assert_eq!(
             (flux.hop(), flux.floor(), flux.default_offset()),
-            (256, -60.0, 1.5)
+            (256, -60.0, 3.0)
         );
+        assert_eq!(SpectralFlux::<Float, 1024>::new(RATE).default_offset(), 2.0);
         assert_eq!(flux.position(3), 3 * 256 + 256);
+        assert_eq!(flux.position(u64::MAX), u64::MAX);
         assert_eq!(flux.spectrum().hop(), 256);
         assert_eq!(flux.clone().with_hop(0).hop(), 1);
         assert_eq!(flux.clone().with_hop(9999).hop(), 512);
         assert_eq!(flux.clone().with_floor(f32::NAN).floor(), -60.0);
         assert_eq!(flux.clone().with_floor(-90.0).floor(), -90.0);
+        assert_eq!(flux.clone().with_floor(-1000.0).floor(), -200.0);
+        assert_eq!(flux.clone().with_floor(1000.0).floor(), 100.0);
         assert_eq!(flux.sample_rate(), RATE);
     }
 
