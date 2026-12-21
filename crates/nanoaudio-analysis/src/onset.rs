@@ -682,6 +682,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn finds_clicks_bursts_and_notes_without_silence() {
         let mut random = Random(1);
         let mut signal = [[0.0f32; 16000]; 3];
@@ -714,6 +715,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn steady_sounds_have_no_onset() {
         let mut random = Random(2);
         let mut signal = [[0.0f32; 16000]; 4];
@@ -760,6 +762,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn settings() {
         let mut signal = [0.0f32; 8000];
         let mut random = Random(3);
@@ -799,6 +802,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn a_full_queue_drops_the_oldest() {
         let mut random = Random(4);
         let mut signal = [0.0f32; 40000];
@@ -911,7 +915,7 @@ mod tests {
             let mut float = detector().with_offset(0.0);
             let mut fixed = detector().with_offset(0.0);
 
-            for _ in 0..2000 {
+            for _ in 0..if cfg!(miri) { 20 } else { 2000 } {
                 let floats: Vec<f32> = (0..channels)
                     .map(|_| match random.next() % 3 {
                         0 => specials[(random.next() % 5) as usize],
@@ -939,6 +943,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn works_in_a_pipeline_and_on_bytes() {
         let mut signal = [0.0f32; 8000];
         let mut output = [0.0f32; 8000];
