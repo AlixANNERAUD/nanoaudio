@@ -37,7 +37,7 @@ assert_eq!(counter.frames(), 1056);
 
 ## Features
 
-The `fft` feature, not enabled by default, adds `Spectrum`, a windowed FFT spectrum analyzer, and `Mfcc`, mel-frequency cepstral coefficients in `f32`, with [`microfft`](https://crates.io/crates/microfft).
+The `fft` feature, not enabled by default, adds `Spectrum`, a windowed FFT spectrum analyzer, `Mfcc`, mel-frequency cepstral coefficients in `f32`, and `SpectralFlux`, an onset strength source for `OnsetDetector` that finds a new pitch at a steady level, with [`microfft`](https://crates.io/crates/microfft).
 
 `Mfcc` computes the features that `tf.signal` computes, for example the ones that the MLPerf Tiny keyword spotting model reads: `KeywordSpottingMfcc::new(16000)` gives 10 coefficients for each hop of 320 samples, 49 per second of audio. It feeds on samples one at a time with `push`, or on a slice with `process`, and it is an `Analyzer`. The tests compare it with vectors that `tf.signal` wrote. It has no fixed-point variant yet.
 

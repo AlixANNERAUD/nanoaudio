@@ -348,10 +348,12 @@ impl Peaks {
 ///
 /// The envelope is the series of values of the source, read with [`source`](Self::source). Choose the source with this table.
 ///
-/// | Source | Finds | Needs | Cost for each hop |
-/// |---|---|---|---|
-/// | [`EnergyStrength`] | A level that rises: percussion, plucked or struck notes, speech | Nothing | One logarithm |
-/// | [`SpectralFlux`](crate::SpectralFlux) | Also a new pitch or timbre at a steady level | The `fft` feature | One FFT and one logarithm for each bin |
+/// | Source | Finds | Misses | Needs | Cost for each hop |
+/// |---|---|---|---|---|
+/// | [`EnergyStrength`] | Any sound that starts from silence or rises in level: in a test at 16 kHz, 50 of 50 tone bursts from -6 to -30 dBFS and 50 of 50 clicks down to an amplitude of 0.005, and no false onset in 60 s of white noise | A new pitch or timbre at a steady level, a note that starts over a louder sound | Nothing | One logarithm |
+/// | [`SpectralFlux`](crate::SpectralFlux) | A new pitch or timbre at a steady level, a note that starts over a chord, clicks and noise bursts | A pure tone that starts from silence at a low level: 28, 14, 7 and 1 of 50 bursts at -6, -12, -20 and -30 dBFS with 256 points, and clicks below an amplitude of about 0.05. White noise gives a few false onsets at 256 points | The `fft` feature | One FFT and one logarithm for each of its 32 bars |
+///
+/// The numbers come from the table of [`SpectralFlux`](crate::SpectralFlux), at its default offset.
 ///
 /// ```
 /// use nanoaudio_analysis::{EnergyStrength, OnsetDetector, analyze_using};

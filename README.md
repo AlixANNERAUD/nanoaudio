@@ -41,7 +41,7 @@ Every feature except MP3, Ogg, Opus, `analysis-fft` and `synth` is enabled by de
 | -------------- | --------------------------------------------------------------------------------------------------------- |
 | `dsp`          | Conversion, volume, mixing and pipelines (`nanoaudio-dsp`).                                                |
 | `analysis`     | The `analysis` module of analyzers for `tap` (`nanoaudio-analysis`). Implies `dsp`.                     |
-| `analysis-fft` | `analysis::Spectrum`, an FFT spectrum analyzer, and `analysis::Mfcc`, mel-frequency cepstral coefficients that match `tf.signal`, both with [`microfft`](https://crates.io/crates/microfft). Implies `analysis`. Not default. |
+| `analysis-fft` | `analysis::Spectrum`, an FFT spectrum analyzer, `analysis::Mfcc`, mel-frequency cepstral coefficients that match `tf.signal`, and `analysis::SpectralFlux`, an onset strength source, all with [`microfft`](https://crates.io/crates/microfft). Implies `analysis`. Not default. |
 | `synth`        | The `synth` module: oscillators, envelopes, a filter and a polyphonic `Synth` source for pipelines (`nanoaudio-synth`). Implies `dsp`. Not default. |
 | `buffer`       | `RingBuffer`, `Producer` and `Consumer` (`nanoaudio-buffer`).                                              |
 | `g711`         | `codec::G711` and the A-law and µ-law functions (`nanoaudio-g711`).                                        |
