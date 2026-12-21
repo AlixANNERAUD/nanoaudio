@@ -682,24 +682,29 @@ mod tests {
 
     #[test]
     fn float_ignores_invalid_samples() {
-        let tone = signal(16000.0, &[(300.0, 0.5)], 0.0);
+        // Three blocks: clean, with the invalid sample, clean again. The signal is built here
+        // because `signal` is shorter under Miri.
+        let tone: Vec<f32> = (0..3072)
+            .map(|index| {
+                (0.5 * (2.0 * core::f64::consts::PI * 300.0 * index as f64 / 16000.0).sin()) as f32
+            })
+            .collect();
 
         for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            let mut samples: Vec<f32> =
-                tone.iter().map(|sample| *sample as f32 / 32768.0).collect();
-            samples[2048 + 100] = invalid;
+            let mut samples = tone.clone();
+            samples[1024 + 100] = invalid;
 
             let mut detector = PitchDetector::<Float, 1024>::new(16000).with_hop(1024);
             let mut results = Vec::new();
 
-            for sample in &samples[..5120] {
+            for sample in &samples {
                 detector.analyze(&[*sample]);
                 results.push((detector.frequency(), detector.confidence()));
             }
 
-            assert_eq!(detector.blocks(), 5);
-            assert!(results[2047].0.is_some() && results[3071].0.is_none());
-            assert!(results[4095].0.is_some());
+            assert_eq!(detector.blocks(), 3);
+            assert!(results[1023].0.is_some() && results[2047].0.is_none());
+            assert!(results[3071].0.is_some());
             assert!(
                 results
                     .iter()
