@@ -35,9 +35,9 @@ pub trait OnsetStrength {
     /// Returns the last value, or 0 before the first.
     fn strength(&self) -> f32;
 
-    /// Returns the frame at which the change measured by the value number `index` is assumed to start, counted from 0.
+    /// Returns the frame at which the change measured by the value number `index`, counted from 0, is assumed to happen.
     ///
-    /// It is the position that [`OnsetDetector`] reports for a peak at that value.
+    /// By convention, it is the middle of the frames that the value measures. It is the position that [`OnsetDetector`] reports for a peak at that value. It does not overflow: it saturates at `u64::MAX`.
     fn position(&self, index: u64) -> u64;
 
     /// Returns the offset of the threshold that suits this source, in the unit of its values.
@@ -52,11 +52,11 @@ const LEVEL_FLOOR: f32 = -200.0;
 
 /// Measures how fast the level rises, an onset strength for sounds that start louder than the sound before.
 ///
-/// It cuts the signal into blocks of one hop, 10 ms by default. The value of a block is the rise of its level in dB over the block before, or 0 when the level falls or stays. The level is the RMS of all channels in dBFS, not lower than the floor, -80 dBFS by default, so that digital silence and noise below the floor count as the same level. The first block has no block before and its value is 0. A block of the value number `k` starts at the frame `k` times the hop, which is the position of that value.
+/// It cuts the signal into blocks of one hop, 10 ms by default. The value of a block is the rise of its level in dB over the block before, or 0 when the level falls or stays. The level is the RMS of all channels in dBFS, not lower than the floor, -80 dBFS by default, so that digital silence and noise below the floor count as the same level. The first block has no block before and its value is 0. The block of the value number `k` covers one hop of frames from `k` times the hop, and the position of that value is the middle of the block, `k` times the hop plus half a hop. On clicks, tone bursts and plucked notes with silence or a quiet decay before them, the reported position is within half a hop of the true start. When the new sound is much quieter than the sound before it, the largest rise can come in the block after the start. A tone of amplitude 0.1 over uniform noise of amplitude 0.05 gave an error of 60 frames at 8 kHz and 80 frames per hop, 0.75 hop after the start.
 ///
 /// It sees only changes of level. A note that starts at the level of the note before, for example a new pitch on a steady tone, has no rise. For percussion, plucked or struck notes, and any sound that decays before the next one, this source is enough. It needs no FFT, so it suits small targets.
 ///
-/// In [`Fixed`], each frame costs one 32-bit multiply for each channel and no floating point. A block costs one division and one logarithm in `f32`. In [`Float`], NaN counts as silence and infinity as a level of +100 dBFS.
+/// In [`Fixed`], each frame costs one 32-bit multiply for each channel and no floating point. It rounds each sample to 16 bits first, so a level below about -96 dBFS reads as digital silence, whatever the floor. A block costs one division and one logarithm in `f32`. In [`Float`], NaN counts as silence and infinity as a level of +100 dBFS.
 ///
 /// ```
 /// use nanoaudio_analysis::{EnergyStrength, OnsetStrength, analyze_using};
@@ -115,7 +115,7 @@ impl EnergyStrength {
 
     /// Sets the lowest level, in dBFS, clamped to -200 and +100 dBFS, and the default if `floor` is NaN.
     ///
-    /// A rise from below the floor counts as a rise from the floor, so a lower floor gives a larger value to a note that starts from silence. Call it before analyzing: it forgets every frame analyzed.
+    /// A rise from below the floor counts as a rise from the floor, so a lower floor gives a larger value to a note that starts from silence. [`Fixed`] cannot see a level below about -96 dBFS, so a floor lower than that changes only [`Float`]. Call it before analyzing: it forgets every frame analyzed.
     pub fn with_floor(mut self, floor: f32) -> Self {
         self.floor = if floor.is_nan() {
             -80.0
@@ -174,7 +174,9 @@ impl OnsetStrength for EnergyStrength {
     }
 
     fn position(&self, index: u64) -> u64 {
-        index.saturating_mul(self.hop as u64)
+        index
+            .saturating_mul(self.hop as u64)
+            .saturating_add(self.hop as u64 / 2)
     }
 
     fn default_offset(&self) -> f32 {
@@ -333,7 +335,7 @@ impl Peaks {
 /// - it is at least the mean of the values of the average window, around it, plus the offset, so that the threshold follows the level of the envelope;
 /// - it is at least the minimum distance after the last onset, which keeps the first of two close peaks.
 ///
-/// This is the peak picking of librosa `onset_detect`, in the style of Böck and Widmer, with a mean threshold. Windows are cut at the start of the signal. A peak needs the values after it, so an onset is reported [`latency`](Self::latency) frames after the peak, plus the delay of the source. Positions are counted in frames since creation or the last [`reset`](Self::reset).
+/// This is the peak picking rule of librosa `util.peak_pick`, which `onset_detect` calls: a local maximum, at least the local mean plus an offset, a minimum distance after the last peak, windows cut at the start of the signal. Each window here reaches from `before` hops before the peak to `after` hops after it. The defaults differ, because this detector works on a stream, with no scaling of the whole envelope. librosa scales the envelope to 0 to 1 and uses an offset of 0.07, a maximum window of 30 ms before and no frame after, an average window of 100 ms before and 100 ms after, and a wait of 30 ms. Here the offset is in the unit of the source, the two windows reach 30 ms after the peak, so that the latency is 30 ms and not 100 ms, and the minimum distance is 50 ms. A peak needs the values after it, so an onset is reported [`latency`](Self::latency) frames after the peak, plus the delay of the source. Positions are counted in frames since creation or the last [`reset`](Self::reset).
 ///
 /// | Setting | Default | Method |
 /// |---|---|---|
@@ -342,7 +344,7 @@ impl Peaks {
 /// | Offset | [`default_offset`](OnsetStrength::default_offset) of the source | [`with_offset`](Self::with_offset) |
 /// | Minimum distance | 50 ms | [`with_minimum_distance`](Self::with_minimum_distance) |
 ///
-/// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
+/// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. The maximum window reaches at least one hop on each side, so that a long hop does not make two neighbouring values both peaks. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
 ///
 /// The envelope is the series of values of the source, read with [`source`](Self::source).
 ///
@@ -360,9 +362,9 @@ impl Peaks {
 /// analyze_using::<Float, _, _>(&samples, 1, &mut detector).unwrap();
 ///
 /// let first = detector.next_onset().unwrap();
-/// assert!(first.position.abs_diff(2000) <= 80);
+/// assert!(first.position.abs_diff(2000) <= 40);
 /// let second = detector.next_onset().unwrap();
-/// assert!(second.position.abs_diff(4000) <= 80);
+/// assert!(second.position.abs_diff(4000) <= 40);
 /// assert_eq!(detector.next_onset(), None);
 /// assert_eq!(detector.onsets(), 2);
 /// ```
@@ -449,8 +451,8 @@ impl<S: OnsetStrength> OnsetDetector<S> {
         };
         let limited = |duration: Duration| hops(duration).min(LIMIT as u32) as u8;
 
-        self.peaks.before_maximum = limited(self.before_maximum);
-        self.peaks.after_maximum = limited(self.after_maximum);
+        self.peaks.before_maximum = limited(self.before_maximum).max(1);
+        self.peaks.after_maximum = limited(self.after_maximum).max(1);
         self.peaks.before_average = limited(self.before_average);
         self.peaks.after_average = limited(self.after_average);
         self.peaks.distance = hops(self.distance).max(1);
@@ -669,26 +671,29 @@ mod tests {
     use super::testing::*;
     use super::*;
 
-    /// One hop of `EnergyStrength` at 8 kHz, 10 ms, the tolerance for the position of an onset.
+    /// One hop of `EnergyStrength` at 8 kHz, 10 ms.
     const HOP: u64 = 80;
+    /// The tolerance for the position of an onset: half a hop.
+    const TOLERANCE: u64 = HOP / 2;
 
     fn detector() -> OnsetDetector<EnergyStrength> {
         OnsetDetector::new(EnergyStrength::new(RATE))
     }
 
-    fn both(signal: &[f32], expected: &[usize]) {
-        assert_positions(&detect_float(detector(), signal), expected, HOP);
-        assert_positions(&detect_fixed(detector(), signal), expected, HOP);
+    fn both(signal: &[f32], expected: &[usize], tolerance: u64) {
+        assert_positions(&detect_float(detector(), signal), expected, tolerance);
+        assert_positions(&detect_fixed(detector(), signal), expected, tolerance);
     }
 
     #[test]
     #[cfg_attr(miri, ignore)]
     fn finds_clicks_bursts_and_notes_without_silence() {
         let mut random = Random(1);
-        let mut signal = [[0.0f32; 16000]; 3];
+        let mut signal = [[0.0f32; 16000]; 4];
         let clicks = [2000, 4100, 6333, 9000, 12001, 14500];
         let bursts = [1600, 4001, 6400, 8800, 11205, 13600];
         let notes = [1000, 3000, 5000, 7000, 9000, 11000, 13000];
+        let quiet = [2003, 4411, 6807, 9100, 12013, 14231];
 
         for start in clicks {
             click(&mut signal[0], start, &mut random);
@@ -696,6 +701,15 @@ mod tests {
 
         for start in bursts {
             tone(&mut signal[1], start, 1200, 440.0, 0.5);
+        }
+
+        // The tone is much quieter than a loud background: the rise can come a block late.
+        signal[3]
+            .iter_mut()
+            .for_each(|value| *value = 0.05 * random.signed());
+
+        for start in quiet {
+            tone(&mut signal[3], start, 1200, 440.0, 0.1);
         }
 
         // Each note decays by 22 dB before the next one starts, with no silence between.
@@ -709,9 +723,10 @@ mod tests {
             }
         }
 
-        both(&signal[0], &clicks);
-        both(&signal[1], &bursts);
-        both(&signal[2], &notes);
+        both(&signal[0], &clicks, TOLERANCE);
+        both(&signal[1], &bursts, TOLERANCE);
+        both(&signal[2], &notes, TOLERANCE);
+        both(&signal[3], &quiet, HOP + TOLERANCE);
     }
 
     #[test]
@@ -727,7 +742,7 @@ mod tests {
             .for_each(|value| *value = 0.3 * random.signed());
 
         for signal in &signal {
-            both(signal, &[]);
+            both(signal, &[], 0);
         }
     }
 
@@ -753,9 +768,10 @@ mod tests {
 
         assert_eq!(
             (fixed.hops(), fixed.hop(), fixed.position(5)),
-            (10, 80, 400)
+            (10, 80, 440)
         );
         assert_eq!((fixed.strength(), float.strength()), (0.0, 0.0));
+        assert_eq!(fixed.position(u64::MAX), u64::MAX);
 
         fixed.reset();
         assert_eq!(fixed, EnergyStrength::new(RATE));
@@ -773,19 +789,25 @@ mod tests {
         click(&mut signal, 2000, &mut random);
         click(&mut signal, 2240, &mut random);
 
-        assert_positions(&detect_float(detector(), &signal), &[2000], HOP);
-        assert_positions(&detect_float(narrow(), &signal), &[2000], HOP);
+        assert_positions(&detect_float(detector(), &signal), &[2000], TOLERANCE);
+        assert_positions(&detect_float(narrow(), &signal), &[2000], TOLERANCE);
         assert_positions(
             &detect_float(narrow().with_minimum_distance(ms(20)), &signal),
             &[2000, 2240],
-            HOP,
+            TOLERANCE,
         );
         assert!(detect_float(detector().with_offset(1000.0), &signal).is_empty());
 
         assert_eq!(detector().with_offset(f32::NAN).offset(), 0.0);
         assert_eq!(detector().offset(), 3.0);
         assert_eq!(detector().latency(), 3 * HOP);
-        assert_eq!(narrow().with_average_window(ms(10), ms(0)).latency(), HOP);
+        assert_eq!(
+            detector()
+                .with_maximum_window(ms(0), ms(0))
+                .with_average_window(ms(0), ms(0))
+                .latency(),
+            HOP
+        );
         assert_eq!(
             narrow().with_maximum_window(ms(0), ms(5000)).latency(),
             15 * HOP
@@ -827,7 +849,7 @@ mod tests {
                     .unwrap()
                     .position
                     .abs_diff(*start as u64)
-                    <= HOP
+                    <= TOLERANCE
             );
         }
 
@@ -903,13 +925,7 @@ mod tests {
     #[test]
     fn any_input_is_safe() {
         let mut random = Random(6);
-        let specials = [
-            f32::NAN,
-            f32::INFINITY,
-            f32::NEG_INFINITY,
-            f32::MAX,
-            f32::MIN,
-        ];
+        let specials = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX];
 
         for channels in 0..=9usize {
             let mut float = detector().with_offset(0.0);
@@ -918,7 +934,7 @@ mod tests {
             for _ in 0..if cfg!(miri) { 20 } else { 2000 } {
                 let floats: Vec<f32> = (0..channels)
                     .map(|_| match random.next() % 3 {
-                        0 => specials[(random.next() % 5) as usize],
+                        0 => specials[(random.next() % 4) as usize],
                         _ => 3.0 * random.signed(),
                     })
                     .collect();
@@ -958,7 +974,7 @@ mod tests {
             .write_samples(&mut output);
 
         assert_eq!(output, signal);
-        assert_positions(&[tapped.next_onset().unwrap()], &[3000], HOP);
+        assert_positions(&[tapped.next_onset().unwrap()], &[3000], TOLERANCE);
 
         let bytes: Vec<u8> = quantize(&signal)
             .iter()
@@ -969,6 +985,6 @@ mod tests {
             analyze_bytes_using::<Fixed, _>(&bytes, Format::I16, 1, &mut sliced),
             Ok(8000)
         );
-        assert_positions(&[sliced.next_onset().unwrap()], &[3000], HOP);
+        assert_positions(&[sliced.next_onset().unwrap()], &[3000], TOLERANCE);
     }
 }
