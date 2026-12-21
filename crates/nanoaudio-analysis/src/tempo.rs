@@ -423,3 +423,476 @@ where
     }
 }
 
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use nanoaudio_core::Sample;
+    use nanoaudio_dsp::{Fixed, Float, analyze_using};
+
+    use super::*;
+    use crate::onset::testing::*;
+    use crate::{EnergyStrength, OnsetDetector};
+
+    type Estimator = TempoEstimator<EnergyStrength, 512>;
+
+    /// The largest error of a tempo, as a fraction of the true tempo.
+    const TOLERANCE: f32 = 0.01;
+
+    fn estimator() -> Estimator {
+        TempoEstimator::new(EnergyStrength::new(RATE))
+    }
+
+    /// Returns the starts of the beats at `tempo` from `start` to `end`, in frames, without the beats whose number `missing` keeps.
+    fn beats(
+        tempo: f32,
+        start: usize,
+        end: usize,
+        mut missing: impl FnMut(usize) -> bool,
+    ) -> Vec<usize> {
+        let period = 60.0 * RATE as f32 / tempo;
+
+        (0..)
+            .map(|beat| (beat, start + (beat as f32 * period) as usize))
+            .take_while(|(_, start)| *start < end)
+            .filter(|(beat, _)| !missing(*beat))
+            .map(|(_, start)| start)
+            .collect()
+    }
+
+    /// Returns `length` frames with a click at each start.
+    fn clicks(length: usize, starts: &[usize], random: &mut Random) -> Vec<f32> {
+        let mut signal = std::vec![0.0f32; length + 16];
+
+        for start in starts {
+            click(&mut signal, *start, random);
+        }
+
+        signal.truncate(length);
+        signal
+    }
+
+    /// Returns `length` frames with a note of 440 Hz at each start, which decays by 8.7 dB in 25 ms.
+    fn pulses(length: usize, starts: &[usize]) -> Vec<f32> {
+        let mut signal = std::vec![0.0f32; length + 1200];
+
+        for start in starts {
+            let mut note = [0.0f32; 1200];
+
+            tone(&mut note, 0, 1200, 440.0, 0.5);
+
+            for (index, value) in note.iter().enumerate() {
+                signal[start + index] += value * libm::expf(-(index as f32) / 200.0);
+            }
+        }
+
+        signal.truncate(length);
+        signal
+    }
+
+    /// Runs `estimator` over `signal` and returns the frame, the tempo and the confidence after each estimate.
+    fn estimates<R: Representation, T: Sample>(
+        mut estimator: Estimator,
+        signal: &[T],
+    ) -> Vec<(usize, Option<f32>, f32)>
+    where
+        EnergyStrength: Analyzer<R>,
+    {
+        let mut results = Vec::new();
+
+        for (index, block) in signal.chunks(80).enumerate() {
+            let count = estimator.estimates();
+
+            analyze_using::<R, _, _>(block, 1, &mut estimator).unwrap();
+
+            if estimator.estimates() != count {
+                results.push((
+                    80 * index + block.len(),
+                    estimator.tempo(),
+                    estimator.confidence(),
+                ));
+            }
+        }
+
+        results
+    }
+
+    /// Returns the last tempo and confidence of `estimator` over `signal`, in [`Float`] and in [`Fixed`].
+    fn last_with(estimator: Estimator, signal: &[f32]) -> [(Option<f32>, f32); 2] {
+        let float = estimates::<Float, _>(estimator, signal);
+        let fixed = estimates::<Fixed, _>(estimator, &quantize(signal));
+
+        [float, fixed].map(|results| {
+            let (_, tempo, confidence) = results.last().copied().unwrap();
+
+            (tempo, confidence)
+        })
+    }
+
+    fn last(signal: &[f32]) -> [(Option<f32>, f32); 2] {
+        last_with(estimator(), signal)
+    }
+
+    /// Checks that the last tempo over `signal` is within the tolerance of `expected`, with at least `confidence`.
+    fn check(signal: &[f32], expected: f32, confidence: f32) {
+        for (tempo, found) in last(signal) {
+            let tempo = tempo.unwrap();
+
+            assert!(
+                (tempo - expected).abs() <= TOLERANCE * expected && found >= confidence,
+                "{tempo} BPM with a confidence of {found}, against {expected} BPM"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn finds_the_tempo_of_clicks_and_notes() {
+        let length = 12 * RATE as usize;
+        let mut random = Random(1);
+
+        for tempo in [70.0, 90.0, 120.0, 128.0, 150.0, 174.0] {
+            let starts = beats(tempo, 1000, length, |_| false);
+
+            check(&clicks(length, &starts, &mut random), tempo, 0.85);
+            check(&pulses(length, &starts), tempo, 0.85);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn finds_the_tempo_with_missing_beats_and_swing() {
+        let length = 12 * RATE as usize;
+        let mut random = Random(2);
+
+        for tempo in [70.0, 90.0, 120.0, 128.0, 150.0, 174.0] {
+            let period = 60.0 * RATE as f32 / tempo;
+            let fourth = beats(tempo, 1000, length, |beat| beat % 4 == 3);
+            let mut lost = Random(tempo as u64);
+            let random_beats = beats(tempo, 1000, length, |_| lost.next().is_multiple_of(4));
+            // A swung eighth note after two thirds of each beat, weaker than the beat.
+            let mut swing = pulses(length, &beats(tempo, 1000, length, |_| false));
+            let offbeats = beats(tempo, 1000 + (2.0 * period / 3.0) as usize, length, |_| {
+                false
+            });
+
+            for (value, offbeat) in swing.iter_mut().zip(pulses(length, &offbeats)) {
+                *value += 0.25 * offbeat;
+            }
+
+            check(&clicks(length, &fourth, &mut random), tempo, 0.5);
+            check(&clicks(length, &random_beats, &mut random), tempo, 0.4);
+            check(&swing, tempo, 0.5);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn finds_no_tempo_in_steady_sounds() {
+        let length = 12 * RATE as usize;
+        let mut random = Random(3);
+        let mut steady = std::vec![0.0f32; length];
+        let mut chord = std::vec![0.0f32; length];
+        let noise: Vec<f32> = (0..length).map(|_| 0.3 * random.signed()).collect();
+
+        tone(&mut steady, 0, length, 440.0, 0.5);
+        tone(&mut chord, 0, length, 440.0, 0.3);
+        tone(&mut chord, 0, length, 550.0, 0.3);
+
+        for signal in [&steady, &chord, &std::vec![0.0; length]] {
+            assert_eq!(last(signal), [(None, 0.0); 2]);
+        }
+
+        // White noise is below the default threshold. Without it, the confidence stays low.
+        assert_eq!(last(&noise), [(None, 0.0); 2]);
+
+        for (_, confidence) in last_with(estimator().with_threshold(0.0), &noise) {
+            assert!(confidence < 0.2, "{confidence}");
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn follows_a_change_of_tempo() {
+        let change = 10 * RATE as usize;
+        let length = 20 * RATE as usize;
+        let mut starts = beats(120.0, 1000, change, |_| false);
+
+        starts.extend(beats(90.0, change, length, |_| false));
+
+        let signal = clicks(length, &starts, &mut Random(4));
+        let near = |tempo: Option<f32>, expected: f32| {
+            tempo.is_some_and(|tempo| (tempo - expected).abs() <= TOLERANCE * expected)
+        };
+
+        for results in [
+            estimates::<Float, _>(estimator(), &signal),
+            estimates::<Fixed, _>(estimator(), &quantize(&signal)),
+        ] {
+            let (before, after): (Vec<_>, Vec<_>) =
+                results.iter().partition(|(frame, _, _)| *frame <= change);
+            let settled = after
+                .iter()
+                .rposition(|(_, tempo, _)| !near(*tempo, 90.0))
+                .map_or(0, |index| index + 1);
+
+            assert!(
+                before
+                    .iter()
+                    .skip(2)
+                    .all(|(_, tempo, _)| near(*tempo, 120.0))
+            );
+            // The window holds 512 hops of 10 ms: 5.12 s, or 40 960 frames.
+            assert!(after[settled].0 - change <= 40960, "{:?}", after[settled]);
+        }
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn finds_onsets_and_the_tempo_from_one_source() {
+        let length = 8 * RATE as usize;
+        let starts = beats(150.0, 1000, length - 400, |_| false);
+        let signal = clicks(length, &starts, &mut Random(5));
+        let mut detector = OnsetDetector::new(estimator());
+        let mut onsets = 0;
+
+        for block in signal.chunks(256) {
+            analyze_using::<Float, _, _>(block, 1, &mut detector).unwrap();
+            onsets += core::iter::from_fn(|| detector.next_onset()).count();
+        }
+
+        assert_eq!(onsets, starts.len());
+        assert!((detector.source().tempo().unwrap() - 150.0).abs() <= 1.5);
+        assert!(detector.source().source().hops() > 0);
+    }
+
+    /// A source whose values are the samples of the first channel, one for each frame, at 100 frames per second.
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    struct Envelope {
+        sample_rate: u32,
+        strength: f32,
+        hops: u64,
+    }
+
+    impl Envelope {
+        fn new(sample_rate: u32) -> Self {
+            Self {
+                sample_rate,
+                strength: 0.0,
+                hops: 0,
+            }
+        }
+    }
+
+    impl OnsetStrength for Envelope {
+        fn sample_rate(&self) -> u32 {
+            self.sample_rate
+        }
+
+        fn hop(&self) -> u32 {
+            1
+        }
+
+        fn hops(&self) -> u64 {
+            self.hops
+        }
+
+        fn strength(&self) -> f32 {
+            self.strength
+        }
+
+        fn position(&self, index: u64) -> u64 {
+            index
+        }
+
+        fn default_offset(&self) -> f32 {
+            1.0
+        }
+
+        fn reset(&mut self) {
+            *self = Self::new(self.sample_rate);
+        }
+    }
+
+    impl Analyzer<Float> for Envelope {
+        fn analyze(&mut self, frame: &[f32]) {
+            self.strength = frame.first().copied().unwrap_or(0.0);
+            self.hops += 1;
+        }
+    }
+
+    fn feed<const W: usize>(estimator: &mut TempoEstimator<Envelope, W>, values: &[f32]) {
+        for value in values {
+            Analyzer::<Float>::analyze(estimator, &[*value]);
+        }
+    }
+
+    /// Returns `length` values with a pulse of 10 every `period` values.
+    fn train(length: usize, period: f32) -> Vec<f32> {
+        let mut values = std::vec![0.0f32; length];
+
+        for start in (0..).map(|beat| (beat as f32 * period) as usize) {
+            match values.get_mut(start) {
+                Some(value) => *value = 10.0,
+                None => break,
+            }
+        }
+
+        values
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn corrects_octave_errors() {
+        // At 100 values per second, 174 BPM is a period of 34.48 values: the pulses are 34 or 35 values apart, and always 69 values apart.
+        let mut fast = TempoEstimator::<_, 256>::new(Envelope::new(100));
+        // At 70 BPM, half the lag, 140 BPM, falls between two pulses.
+        let mut slow = TempoEstimator::<_, 256>::new(Envelope::new(100));
+
+        feed(&mut fast, &train(300, 6000.0 / 174.0));
+        feed(&mut slow, &train(300, 6000.0 / 70.0));
+
+        assert!((fast.tempo().unwrap() - 174.0).abs() <= 1.74);
+        assert!((slow.tempo().unwrap() - 70.0).abs() <= 0.7);
+        assert!(fast.confidence() > 0.8 && slow.confidence() > 0.8);
+
+        // A narrow prior on half the tempo cannot override the check.
+        let mut biased = TempoEstimator::<_, 256>::new(Envelope::new(100)).with_prior(87.0, 0.1);
+
+        feed(&mut biased, &train(300, 6000.0 / 174.0));
+        assert!((biased.tempo().unwrap() - 174.0).abs() <= 1.74);
+    }
+
+    #[test]
+    fn settings() {
+        let estimator = estimator();
+        let ms = Duration::from_millis;
+
+        assert_eq!(estimator.range(), (60.0, 200.0));
+        assert_eq!(estimator.prior(), (120.0, 1.0));
+        assert_eq!(estimator.threshold(), 0.3);
+        assert_eq!(estimator.interval(), 50);
+        assert_eq!((estimator.shortest, estimator.longest), (30, 100));
+        assert_eq!(estimator.with_range(250.0, 50.0).range(), (50.0, 250.0));
+        assert_eq!(estimator.with_range(0.0, 1e9).range(), (1.0, 1000.0));
+        assert_eq!(
+            estimator.with_range(f32::NAN, f32::NAN).range(),
+            (60.0, 200.0)
+        );
+        assert_eq!(
+            estimator.with_range(f32::NEG_INFINITY, 90.0).range(),
+            (1.0, 90.0)
+        );
+        assert_eq!(
+            estimator.with_prior(f32::NAN, f32::NAN).prior(),
+            (120.0, 1.0)
+        );
+        assert_eq!(estimator.with_prior(0.0, -1.0).prior(), (1.0, 0.05));
+        assert_eq!(estimator.with_threshold(f32::NAN).threshold(), 0.0);
+        assert_eq!(estimator.with_threshold(-1.0).threshold(), 0.0);
+        assert_eq!(estimator.with_interval(ms(0)).interval(), 1);
+        assert_eq!(estimator.with_interval(ms(1234)).interval(), 123);
+        assert_eq!(estimator.with_interval(Duration::MAX).interval(), u64::MAX);
+
+        // The longest period is half the window.
+        let wide = estimator.with_range(1.0, 1000.0);
+
+        assert_eq!((wide.shortest, wide.longest), (6, 256));
+
+        let mut empty = TempoEstimator::<_, 0>::new(EnergyStrength::new(0));
+        let silence = [0i16; 2000];
+
+        analyze_using::<Fixed, _, _>(&silence, 1, &mut empty).unwrap();
+        assert_eq!((empty.tempo(), empty.estimates()), (None, 0));
+        assert_eq!(empty.hops(), 2000);
+    }
+
+    #[test]
+    fn any_input_is_safe() {
+        let mut random = Random(6);
+        let specials = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::MAX,
+            f32::MIN,
+            -1.0,
+        ];
+        let length = if cfg!(miri) { 60 } else { 4000 };
+        let values: Vec<f32> = (0..length)
+            .map(|_| match random.next() % 4 {
+                0 => specials[(random.next() % 6) as usize],
+                1 => 0.0,
+                _ => 20.0 * random.signed().abs(),
+            })
+            .collect();
+        let check = |tempo: Option<f32>, confidence: f32, range: (f32, f32)| {
+            assert!(tempo.is_none_or(|tempo| (range.0..=range.1).contains(&tempo)));
+            assert!((0.0..=1.0).contains(&confidence));
+        };
+
+        // At 10 values per second, the lags of 60 to 200 BPM go from 3 to 10 and fit in the large window.
+        let (rates, ranges): (&[u32], &[(f32, f32)]) = if cfg!(miri) {
+            (&[10], &[(60.0, 200.0), (500.0, 0.0)])
+        } else {
+            (
+                &[0, 1, 10, 100, 8000, u32::MAX],
+                &[(60.0, 200.0), (1.0, 1000.0), (120.0, 120.0), (500.0, 0.0)],
+            )
+        };
+
+        for &sample_rate in rates {
+            for &(slowest, fastest) in ranges {
+                let mut tiny = TempoEstimator::<_, 1>::new(Envelope::new(sample_rate))
+                    .with_range(slowest, fastest)
+                    .with_interval(Duration::ZERO);
+                let mut small = TempoEstimator::<_, 7>::new(Envelope::new(sample_rate))
+                    .with_range(slowest, fastest)
+                    .with_prior(f32::INFINITY, f32::INFINITY)
+                    .with_interval(Duration::ZERO);
+                let mut large = TempoEstimator::<_, 32>::new(Envelope::new(sample_rate))
+                    .with_range(slowest, fastest)
+                    .with_threshold(0.0)
+                    .with_interval(Duration::from_millis(300));
+
+                for value in &values {
+                    Analyzer::<Float>::analyze(&mut tiny, &[*value]);
+                    Analyzer::<Float>::analyze(&mut small, &[*value]);
+                    Analyzer::<Float>::analyze(&mut large, &[*value]);
+                    check(tiny.tempo(), tiny.confidence(), tiny.range());
+                    check(small.tempo(), small.confidence(), small.range());
+                    check(large.tempo(), large.confidence(), large.range());
+                    assert!(large.period().is_none_or(|period| period > 0.0));
+                }
+            }
+        }
+
+        let mut flat = TempoEstimator::<_, 64>::new(Envelope::new(100)).with_threshold(0.0);
+
+        feed(&mut flat, &[3.0; 200]);
+        assert_eq!((flat.tempo(), flat.confidence()), (None, 0.0));
+        assert!(flat.estimates() > 0);
+
+        let mut steady = TempoEstimator::<_, 32>::new(Envelope::new(10));
+
+        feed(&mut steady, &train(40, 5.0));
+        assert!((steady.tempo().unwrap() - 120.0).abs() <= TOLERANCE * 120.0);
+    }
+
+    #[test]
+    fn reset_forgets_the_envelope() {
+        let mut estimator = TempoEstimator::<_, 256>::new(Envelope::new(100))
+            .with_range(90.0, 150.0)
+            .with_interval(Duration::from_secs(1));
+        let fresh = estimator;
+
+        feed(&mut estimator, &train(300, 50.0));
+        assert!((estimator.tempo().unwrap() - 120.0).abs() < 0.1);
+        assert!((estimator.period().unwrap() - 50.0).abs() < 0.1);
+
+        OnsetStrength::reset(&mut estimator);
+        assert_eq!(estimator, fresh);
+    }
+}
