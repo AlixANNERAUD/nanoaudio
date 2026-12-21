@@ -233,6 +233,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn clicks_with_every_size() {
         detect_clicks::<256>();
         detect_clicks::<512>();
@@ -240,6 +241,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn tone_bursts() {
         let mut signal = [0.0f32; 16000];
         let starts = [1600, 4001, 6400, 8800, 11205, 13600];
@@ -263,6 +265,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn a_new_pitch_at_the_same_level() {
         let mut signal = [0.0f32; 16000];
         let changes = [4000, 8000, 12000];
@@ -279,6 +282,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn steady_sounds_have_no_onset() {
         let mut random = Random(2);
         let mut signal = [[0.0f32; 16000]; 4];
@@ -327,6 +331,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)]
     fn reset_forgets_everything() {
         let (signal, _) = clicks::<256>();
         let mut flux = SpectralFlux::<Float, 256>::new(RATE);
@@ -344,7 +349,7 @@ mod tests {
         let mut float = OnsetDetector::new(SpectralFlux::<Float, 256>::new(RATE)).with_offset(0.0);
         let mut fixed = OnsetDetector::new(SpectralFlux::<Fixed, 256>::new(RATE)).with_offset(0.0);
 
-        for _ in 0..20000 {
+        for _ in 0..if cfg!(miri) { 600 } else { 20000 } {
             let value = match random.next() % 8 {
                 0 => f32::NAN,
                 1 => f32::INFINITY,
