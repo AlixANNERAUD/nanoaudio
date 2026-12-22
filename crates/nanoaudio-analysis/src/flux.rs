@@ -409,10 +409,10 @@ mod tests {
         let starts = [3000, 7100, 11300];
 
         for frequency in [262.0, 330.0, 392.0] {
-            tone(&mut signal, 0, 16000, frequency, 0.25);
+            tone(&mut signal, 0, 16000, frequency, 0.1);
         }
 
-        for (start, frequency) in starts.into_iter().zip([600.0, 1100.0, 2500.0]) {
+        for (start, frequency) in starts.into_iter().zip([900.0, 1500.0, 2500.0]) {
             let mut note = [0.0f32; 2000];
 
             tone(&mut note, 0, 2000, frequency, 0.25);
@@ -426,8 +426,28 @@ mod tests {
         let float = OnsetDetector::new(SpectralFlux::<Float, 512>::new(RATE));
         let fixed = OnsetDetector::new(SpectralFlux::<Fixed, 512>::new(RATE));
 
-        assert_positions(&detect_float(float, &signal), &starts, 256);
-        assert_positions(&detect_fixed(fixed, &signal), &starts, 256);
+        assert_positions(&detect_float(float, &signal), &starts, 384);
+        assert_positions(&detect_fixed(fixed, &signal), &starts, 384);
+    }
+
+    #[test]
+    fn compares_with_the_spectrum_two_hops_before() {
+        let mut signal = [0.0f32; 1536];
+
+        // The spectrum 6 holds only the first tone, and the spectrum 8 only the second. The spectrum 7 holds both, so
+        // the second tone rises by a few dB from it. Each tone is between two bins, so that it fills 4 bins.
+        tone(&mut signal, 0, 1024, 515.625, 0.5);
+        tone(&mut signal, 1024, 512, 1515.625, 0.5);
+
+        let mut flux = SpectralFlux::<Float, 256>::new(RATE);
+
+        analyze_using::<Float, _, _>(&signal[..1280], 1, &mut flux).unwrap();
+        assert_eq!(flux.hops(), 9);
+        assert!(flux.strength() > 20.0, "{}", flux.strength());
+
+        analyze_using::<Float, _, _>(&signal[1280..], 1, &mut flux).unwrap();
+        assert_eq!(flux.hops(), 11);
+        assert!(flux.strength() < 1.0, "{}", flux.strength());
     }
 
     /// Checks that there is no onset from the frame `first`.
