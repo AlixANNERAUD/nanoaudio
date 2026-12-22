@@ -173,7 +173,7 @@ where
             // rises from half the mean power of the bin and its two neighbours, or more.
             let before = previous.as_ref();
             let near: f32 = before[bin - 1..].iter().take(3).sum();
-            let ratio = current / before[bin].max(near / 6.0).max(floor);
+            let ratio = current / before[bin].max(near * (1.0 / 6.0)).max(floor);
             let place = largest.iter().take_while(|other| **other >= ratio).count();
 
             if place < LARGEST {
