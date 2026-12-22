@@ -253,3 +253,4 @@ Licensed under the [MIT License](https://github.com/AlixANNERAUD/nanoaudio/blob/
 ---
 
 Developed by [Alix ANNERAUD](https://alix.anneraud.fr).
+The [project page](https://alix.anneraud.fr/projects/nanoaudio) explains the design choices.
