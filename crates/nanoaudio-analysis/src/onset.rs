@@ -52,7 +52,7 @@ const LEVEL_FLOOR: f32 = -200.0;
 
 /// Measures how fast the level rises, an onset strength for sounds that start louder than the sound before.
 ///
-/// It cuts the signal into blocks of one hop, 10 ms by default. The value of a block is the rise of its level in dB over the block before, or 0 when the level falls or stays. The level is the RMS of all channels in dBFS, not lower than the floor, -80 dBFS by default, so that digital silence and noise below the floor count as the same level. The first block has no block before and its value is 0. The block of the value number `k` covers one hop of frames from `k` times the hop, and the position of that value is the middle of the block, `k` times the hop plus half a hop. On clicks, tone bursts and plucked notes with silence or a quiet decay before them, the reported position is within half a hop of the true start. When the new sound is much quieter than the sound before it, the largest rise can come in the block after the start. A tone of amplitude 0.1 over uniform noise of amplitude 0.05 gave an error of 60 frames at 8 kHz and 80 frames per hop, 0.75 hop after the start.
+/// It cuts the signal into blocks of one hop, 10 ms by default. The value of a block is the rise of its level in dB over the block before, or 0 when the level falls or stays. The level is the RMS of all channels in dBFS, not lower than the floor, -80 dBFS by default, so that digital silence and noise below the floor count as the same level. The first block has no block before and its value is 0. The block of the value number `k` covers one hop of frames from `k` times the hop, and the position of that value is the middle of the block, `k` times the hop plus half a hop. On clicks, tone bursts and plucked notes with silence or a quiet decay before them, the reported position is within half a hop of the true start. When a sound starts over a background, the largest rise can come in the block after the start. A tone of amplitude 0.1 over uniform noise of amplitude 0.05, about 8 dB louder than the noise, gave an error of 60 frames at 8 kHz and 80 frames per hop, 0.75 hop after the start. A sound quieter than its background raises the level by less than the default offset, so it is mostly missed.
 ///
 /// It sees only changes of level. A note that starts at the level of the note before, for example a new pitch on a steady tone, has no rise. For percussion, plucked or struck notes, and any sound that decays before the next one, this source is enough. It needs no FFT, so it suits small targets.
 ///
@@ -344,7 +344,7 @@ impl Peaks {
 /// | Offset | [`default_offset`](OnsetStrength::default_offset) of the source | [`with_offset`](Self::with_offset) |
 /// | Minimum distance | 50 ms | [`with_minimum_distance`](Self::with_minimum_distance) |
 ///
-/// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. The maximum window reaches at least one hop on each side, so that a long hop does not make two neighbouring values both peaks. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
+/// Windows are rounded to the nearest hop and cut to 15 hops on each side, so a short hop shortens the longest window. The maximum window reaches at least one hop on each side, so that a long hop does not make two neighbouring values both peaks. The average window reaches at least one hop before the peak, so that the mean is not the peak itself. Onsets wait in a queue of 8 until [`next_onset`](Self::next_onset) reads them. When the queue is full, the oldest one is dropped and counted in [`lost`](Self::lost).
 ///
 /// The envelope is the series of values of the source, read with [`source`](Self::source).
 ///
@@ -453,7 +453,7 @@ impl<S: OnsetStrength> OnsetDetector<S> {
 
         self.peaks.before_maximum = limited(self.before_maximum).max(1);
         self.peaks.after_maximum = limited(self.after_maximum).max(1);
-        self.peaks.before_average = limited(self.before_average);
+        self.peaks.before_average = limited(self.before_average).max(1);
         self.peaks.after_average = limited(self.after_average);
         self.peaks.distance = hops(self.distance).max(1);
     }
@@ -703,7 +703,7 @@ mod tests {
             tone(&mut signal[1], start, 1200, 440.0, 0.5);
         }
 
-        // The tone is much quieter than a loud background: the rise can come a block late.
+        // The tone is only about 8 dB louder than the background: the rise can come a block late.
         signal[3]
             .iter_mut()
             .for_each(|value| *value = 0.05 * random.signed());
@@ -814,7 +814,10 @@ mod tests {
         );
 
         let source = EnergyStrength::new(RATE);
+        // This hop is longer than both windows: each keeps one value before the peak.
+        let long = OnsetDetector::new(source.with_hop(ms(250)));
 
+        assert_positions(&detect_float(long, &signal), &[3000], 0);
         assert_eq!(source.with_hop(ms(25)).hop(), 200);
         assert_eq!(source.with_hop(ms(0)).hop(), 1);
         assert_eq!(source.with_hop(Duration::MAX).hop(), u32::MAX);
