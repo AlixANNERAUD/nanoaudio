@@ -42,7 +42,7 @@ const DOUBLE: f32 = 0.8;
 ///
 /// A tempo outside the range reads a tempo inside it, or none. With the default range, clicks at 58 and 59 BPM read 60 BPM, with a confidence of 0.03 and 0.48, and clicks from 30 to 57 BPM give no tempo. Clicks at 201 BPM read 200 BPM, from 202 to 260 BPM half the tempo, and at 300 and 400 BPM a third of the tempo, all with a confidence of 0.89 or more. Set a range that holds the tempo of the music.
 ///
-/// A steady tone below about 30 Hz can give a tempo. Its period is longer than a few hops, so the level of each hop of [`EnergyStrength`](crate::EnergyStrength) changes with the phase, by more than the threshold, and repeats exactly. In the tests at 8 kHz, steady sines of 5 to 29 Hz, except 25 Hz, read 120 BPM with a confidence of 1. Remove such tones before the source.
+/// A steady tone below about 30 Hz can give a tempo. Its period is longer than a few hops, so the level of each hop of [`EnergyStrength`](crate::EnergyStrength) changes with the phase, by more than the threshold, and repeats exactly. Measured at 8 kHz, steady sines of 5 to 29 Hz, except 25 Hz, read 120 BPM with a confidence of 1. Remove such tones before the source.
 ///
 /// # Cost
 ///
