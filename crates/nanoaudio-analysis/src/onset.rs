@@ -350,10 +350,10 @@ impl Peaks {
 ///
 /// | Source | Finds | Misses | Needs | Cost for each hop |
 /// |---|---|---|---|---|
-/// | [`EnergyStrength`] | Any sound that starts from silence or rises in level: in a test at 16 kHz, 50 of 50 tone bursts from -6 to -30 dBFS and 50 of 50 clicks down to an amplitude of 0.005, and no false onset in 60 s of white noise | A new pitch or timbre at a steady level, a note that starts over a louder sound | Nothing | One logarithm |
-/// | [`SpectralFlux`](crate::SpectralFlux) | A new pitch or timbre at a steady level, a note that starts over a chord, clicks and noise bursts | A pure tone that starts from silence at a low level: 28, 14, 7 and 1 of 50 bursts at -6, -12, -20 and -30 dBFS with 256 points, and clicks below an amplitude of about 0.05. White noise gives a few false onsets at 256 points | The `fft` feature | One FFT and one logarithm for each of its 32 bars |
+/// | [`EnergyStrength`] | Any sound that starts from silence or rises in level: 50 of 50 tones from -6 to -30 dBFS, from silence or over quieter noise, and 50 of 50 clicks down to an amplitude of 0.005. No false onset in white noise | A pitch step at a steady level: 0 of 50. A note over a chord: 8 to 15 of 50 found. A steady chord whose level beats gives false onsets, 33 to 48 in 10 s for 4 of 8 chords | Nothing | One logarithm |
+/// | [`SpectralFlux`](crate::SpectralFlux) | The same tones from silence: 50 of 50. A pitch step at a steady level: at least 39, 48 and 50 of 50 fifths with 256, 512 and 1024 points. A note over a chord: at least 32, 40 and 41 of 50. No false onset in a steady chord | A pitch step smaller than about 2 bins, a note close to a tone of the chord, clicks of amplitude 0.005. White noise gives at most 3 false onsets in 60 s. A tone that ends over noise can give an extra onset | The `fft` feature | One FFT, and at most one division for each bin |
 ///
-/// The numbers come from the table of [`SpectralFlux`](crate::SpectralFlux), at its default offset.
+/// The numbers are the lowest of 8 runs at 16 kHz with the default settings, on the signals that [`SpectralFlux`](crate::SpectralFlux) describes. The chord is as loud as the note.
 ///
 /// ```
 /// use nanoaudio_analysis::{EnergyStrength, OnsetDetector, analyze_using};
