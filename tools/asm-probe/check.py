@@ -154,7 +154,8 @@ def build(name, opt_level):
         env=environment,
     )
     newest = {}
-    for path in (target_directory / triple / "release" / "deps").glob("nanoaudio_*.s"):
+    # Cargo 1.100 writes the assembly to `build/<package>/<hash>/out`, older versions to `deps`.
+    for path in (target_directory / triple / "release").rglob("nanoaudio_*.s"):
         crate = path.name.rsplit("-", 1)[0]
         if crate not in newest or path.stat().st_mtime > newest[crate].stat().st_mtime:
             newest[crate] = path
