@@ -771,6 +771,34 @@ mod tests {
 
         feed(&mut biased, &train(300, 6000.0 / 174.0));
         assert!((biased.tempo().unwrap() - 174.0).abs() <= 1.74);
+
+        // An off-beat at 0.4 of the beat gives half the lag 0.67 times the autocorrelation of the lag: below the ratio of 0.8.
+        let mut offbeat =
+            TempoEstimator::<_, 256>::new(Envelope::new(100)).with_prior(120.0, f32::INFINITY);
+        let mut values: Vec<f32> = train(300, 3000.0 / 70.0)
+            .iter()
+            .map(|value| 0.4 * value)
+            .collect();
+
+        for (value, beat) in values.iter_mut().zip(train(300, 6000.0 / 70.0)) {
+            *value = value.max(beat);
+        }
+
+        feed(&mut offbeat, &values);
+        assert!((offbeat.tempo().unwrap() - 70.0).abs() <= 0.7);
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn the_prior_chooses_between_multiples() {
+        // A pulse every 20 values, 300 BPM, correlates at 40, 60, 80 and 100 values: 150, 100, 75 and 60 BPM.
+        for (center, expected) in [(150.0, 150.0), (100.0, 100.0)] {
+            let mut estimator =
+                TempoEstimator::<_, 256>::new(Envelope::new(100)).with_prior(center, 1.0);
+
+            feed(&mut estimator, &train(300, 20.0));
+            assert!((estimator.tempo().unwrap() - expected).abs() <= TOLERANCE * expected);
+        }
     }
 
     #[test]
@@ -815,6 +843,14 @@ mod tests {
         analyze_using::<Fixed, _, _>(&silence, 1, &mut empty).unwrap();
         assert_eq!((empty.tempo(), empty.estimates()), (None, 0));
         assert_eq!(empty.hops(), 2000);
+
+        // With a hop of 10 ms, the shortest lag of 200 BPM is 30 hops: a window below 60 values never estimates.
+        let mut short = TempoEstimator::<_, 59>::new(EnergyStrength::new(1000));
+        let mut long = TempoEstimator::<_, 60>::new(EnergyStrength::new(1000));
+
+        analyze_using::<Fixed, _, _>(&[0i16; 1000], 1, &mut short).unwrap();
+        analyze_using::<Fixed, _, _>(&[0i16; 1000], 1, &mut long).unwrap();
+        assert_eq!((short.estimates(), long.estimates()), (0, 1));
     }
 
     #[test]
