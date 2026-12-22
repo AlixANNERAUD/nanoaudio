@@ -12,48 +12,52 @@ const DEFAULT_FLOOR: f32 = -80.0;
 
 /// Measures how much the spectrum rises, an onset strength for a new sound at any level, with the `fft` feature.
 ///
-/// It transforms the signal with a [`Spectrum`] of `N` points, 256, 512 or 1024, every hop, `N / 2` frames by default. It compares each spectrum with the spectrum two hops before, so that with the default hop the two windows do not overlap. The value of a hop is the mean of the 4 largest rises of a bin, in dB, from 0 to 30:
+/// It transforms the signal with a [`Spectrum`] of `N` points, 256, 512 or 1024, every hop, `N / 2` frames by default. It compares each spectrum with the spectrum two hops before. The value of a hop is the mean of the 4 largest rises of a bin, in dB, from 0 to 30:
 ///
 /// - Only the bins that rise most count, because a pure tone fills about 4 bins. A mean over the whole spectrum makes a tone as weak as the fluctuations of noise.
 /// - A bin rises from a floor, 30 dB below the loudest bin of the two spectra, and not lower than -80 dBFS by default. Bins far below the sound do not count. Above -50 dBFS, the value does not depend on the level of the sound.
 /// - A bin also rises from at least half the mean power of the bin and its two neighbours. Noise leaves some bins almost empty by chance, and the rise from such a bin is not a start.
+/// - With the default hop, the windows of the two spectra do not overlap, so a quiet or slow start shows its whole rise. A comparison with one hop before gives almost no false onset from beating, but it misses more quiet notes under a sustained sound with 256 and 512 points, and more clicks with 1024 points.
 ///
-/// The bin of 0 Hz is not used. The first hop has no hop before and its value is 0. A steady tone gives less than 0.4. Steady white noise does not give 0: its values are between 7 and 22, with a mean of 13 to 16. The threshold of [`OnsetDetector`](crate::OnsetDetector) follows that mean, so another peak picker must do it too.
+/// The bin of 0 Hz is not used. The first hop has no hop before and its value is 0. A steady tone gives less than 0.4 from 30 Hz to 7.8 kHz at 16 kHz. Closer to 0 Hz or to half the sample rate, it can give up to about 8, which is more than the default offset. Steady white noise gives 7 to 22, with a mean of 13 to 16. The threshold of [`OnsetDetector`](crate::OnsetDetector) follows that mean, so another peak picker must do it too.
 ///
-/// It finds what [`EnergyStrength`](crate::EnergyStrength) misses: a new pitch at the level of the pitch before, and a note that starts over a chord. The window of the transform hides the exact start, so the position of a value is the middle of its window, `N / 2` frames before the end of the block. In the measurements below, the reported position of clicks, of tones from silence and of pitch steps is within `N / 2` frames of the true start.
+/// The window of the transform hides the exact start, so the position of a value is the middle of its window, `N / 2` frames before the end of the block. The reported position of clicks, of tones from silence and of pitch steps is within `N / 2` frames of the true start.
 ///
-/// # Measurements
+/// # What it finds
 ///
-/// The table gives the onsets found out of 50 at 16 kHz with the default settings, as the lowest result of 8 runs with other phases and positions. The frequencies go from 100 Hz to 4 kHz in logarithmic steps. A tone lasts 250 ms, with a rise and a fade of 5 ms. An onset counts as found within `N / 2 + 128` frames of the true start.
+/// It finds what [`EnergyStrength`](crate::EnergyStrength) misses: a new pitch at the level of the pitch before, and a note that starts over a chord. The table gives the onsets found out of 50, as the lowest result of at least 8 runs at 16 kHz with the default settings and notes from 100 Hz to 4 kHz.
 ///
 /// | Signal | 256 points | 512 points | 1024 points |
 /// | --- | --- | --- | --- |
-/// | Tone from silence, -6, -12, -20 or -30 dBFS | 50 | 50 | 50 |
-/// | Tone of -12 dBFS over a chord of three tones of -24 dBFS each | 43 | 44 | 45 |
-/// | The same over a chord of -18 dBFS each | 38 | 42 | 43 |
-/// | The same over a chord of -12 dBFS each | 32 | 40 | 41 |
-/// | Pitch step of a fifth at -6 dBFS | 39 | 48 | 50 |
-/// | Pitch step of a semitone at -6 dBFS | 12 | 19 | 26 |
+/// | Tone from silence, -6 to -30 dBFS | 50 | 50 | 50 |
+/// | Pitch step of a fifth | 39 | 47 | 50 |
+/// | Note over a chord of three tones, each as loud as the note | 32 | 40 | 41 |
 /// | Click of 1 ms, amplitude 0.05 | 50 | 50 | 46 |
-/// | Click of 1 ms, amplitude 0.005 | 26 | 0 | 0 |
-/// | Tone of -20 dBFS over white noise of amplitude 0.001 | 50 | 50 | 50 |
-/// | Tone of -20 dBFS over white noise of amplitude 0.01 | 50 | 50 | 34 |
 ///
-/// False onsets, as the highest result of 8 runs of 60 s: 3 with 256 points, 1 with 512 points and 0 with 1024 points in white noise of amplitude 0.3. There was none in digital silence, in 60 steady tones from 40 Hz to 6 kHz and in 8 steady chords. The fade of a tone gave no onset when silence followed it. [`Fixed`] and [`Float`] found the same onsets, except for a few extra onsets in noise.
+/// More points separate close pitches better, but give a coarser position. With 1024 points, quiet notes under a sustained sound, clicks and tones in noise are missed more often. At 44.1 or 48 kHz a bin is about 3 times as wide: the fifths found fall to 26, 34 and 43. Use more points there.
 ///
-/// # Limits
+/// # What it misses
 ///
-/// - Two sounds closer than about 2 bins are one sound for the transform. At 16 kHz, the pitch steps that were missed are all smaller than 112 Hz with 256 points, 65 Hz with 512 points and 41 Hz with 1024 points. Of the intervals tested from 100 Hz up, 1 to 5 semitones, a fifth and an octave, the smallest found at least 48 times of 50 is an octave with 256 points, a fifth with 512 points and a fourth with 1024 points. A step to 8 kHz, half the sample rate, can also be missed.
-/// - A note over a chord is missed when it is close to a tone of the chord that is about as loud. The chord of the table is C4, E4 and G4, 262 to 392 Hz. The missed notes are between 135 and 485 Hz with 256 points, and between 212 and 418 Hz with more points.
-/// - A tone that ends over noise can give an extra onset, because the noise appears again: 13 to 49 extra onsets for 50 tones of -20 or -6 dBFS over noise of amplitude 0.01, and none over noise of amplitude 0.001.
-/// - A signal that begins with noise can give an onset in its first hops, before the detector knows the usual value of the noise. In 200 runs this happened at most 6 times at 16 and 48 kHz with any size, and at 8 kHz once with 256 and 512 points and 67 times with 1024 points.
-/// - A bin above +100 dBFS counts as +100 dBFS. In [`Float`], a bin that is NaN counts as silence.
+/// - **A quiet note under a sustained sound.** Only 30 dB below the loudest bin count. Under a steady tone, a note 15 dB lower is never found, whatever the size. A note 12 dB lower is never found with 1024 points, and a note 14 dB lower is never found with 512 points.
+/// - **A pitch close to the one before, or to a tone that still sounds.** The transform does not separate sounds closer than about 2 bins. The smallest pitch step found at least 47 times of 50 from 100 Hz up at 16 kHz is an octave with 256 points, a fifth with 512 points and a fourth with 1024 points.
+/// - **A very quiet click.** At an amplitude of 0.005, about half the clicks are found with 256 points, and almost none with more points.
 ///
-/// The offset trades one error for another. With an offset of 6.5 in place of 7.5, white noise of amplitude 0.3 gives 4 to 12 false onsets in 60 s with 256 points, and the end of a tone gives an extra onset for 13 to 20 tones of 50 with 1024 points.
+/// # False onsets
+///
+/// - **Beating.** Two steady tones of equal level, closer than about half a bin, give repeated onsets, up to 12 each second with 256 points. They are rare when one tone is 3 dB weaker.
+/// - **Vibrato.** With 512 or 1024 points, a vibrato of 5 Hz and half a semitone can give 1 to 3 onsets each second on some tones above about 1.7 kHz.
+/// - **Noise.** With 256 points, loud white noise gives a few onsets each minute at 16 kHz, and about 5 on average at 44.1 and 48 kHz. With more points, there was at most 1. A signal that begins with noise can also give an onset in its first hops, mostly with 1024 points at 8 kHz.
+/// - **The end of a tone over noise**, because the noise appears again. There is none when silence follows the tone.
+///
+/// A higher offset gives fewer false onsets and misses more notes.
 ///
 /// # Cost
 ///
-/// It takes the memory of its [`Spectrum`], plus two spectra of `N / 2 + 1` values of `f32`: 1, 2 or 4 KiB for 256, 512 or 1024 points. Each hop takes the transform, two passes over the bins with at most one `f32` division for each bin, and one logarithm. It also needs `N / 2 + 1` values of `f32` on the stack, after the transform has released its own.
+/// It takes the memory of its [`Spectrum`], plus two spectra of `N / 2 + 1` values of `f32`: 1, 2 or 4 KiB for 256, 512 or 1024 points. It also needs `N / 2 + 1` values of `f32` on the stack, after the transform has released its own.
+///
+/// Each hop takes the transform, two passes over the bins, at most one `f32` division for each bin, and one logarithm. [`Fixed`] does the passes in `f32` too, with a conversion from `u64` for each bin. A target with no floating-point unit, such as a Cortex-M0+, does all of this in software.
+///
+/// A bin above +100 dBFS counts as +100 dBFS. In [`Float`], a bin that is NaN counts as silence.
 ///
 /// ```
 /// use nanoaudio_analysis::{OnsetStrength, SpectralFlux, analyze_using};
@@ -102,7 +106,7 @@ where
 
     /// Sets the number of frames between two values, clamped to 1 and `N`.
     ///
-    /// In the measurements, a hop of `N / 4` with the same offset finds as many sounds as the default hop, for twice as many transforms, and a hop of `N` misses many of them. Call it before analyzing: it forgets every frame analyzed.
+    /// At 16 kHz, a hop of `N / 4` with the same offset finds as many sounds as the default hop, for twice as many transforms, and a hop of `N` misses many of them. Call it before analyzing: it forgets every frame analyzed.
     pub fn with_hop(mut self, frames: u16) -> Self {
         self.spectrum = Spectrum::new(self.spectrum.sample_rate()).with_hop(frames);
         self.reset();
