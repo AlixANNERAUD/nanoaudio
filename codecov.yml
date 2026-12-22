@@ -8,3 +8,7 @@ coverage:
       default:
         target: auto
         threshold: 1%
+
+# The tools are separate workspaces and scripts. No job measures their coverage.
+ignore:
+  - "tools/**"
