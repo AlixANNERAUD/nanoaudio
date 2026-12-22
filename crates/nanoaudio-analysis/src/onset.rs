@@ -17,7 +17,7 @@ pub struct Onset {
 
 /// A source of the onset strength envelope: one value for each hop of frames, high where the sound changes.
 ///
-/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] is the source of this crate. [`OnsetDetector`] picks the peaks of the envelope. A tempo estimator can use the envelope too, for example by autocorrelation: read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
+/// A value is zero when the sound is steady or fades. It is positive when new energy appears. [`EnergyStrength`] is the source of this crate. [`OnsetDetector`] picks the peaks of the envelope. [`TempoEstimator`](crate::TempoEstimator) estimates the tempo from the autocorrelation of the envelope. Other analyzers can read [`strength`](Self::strength) each time [`hops`](Self::hops) grows.
 ///
 /// A source produces at most one value for each frame analyzed. Its values are finite and not negative.
 pub trait OnsetStrength {

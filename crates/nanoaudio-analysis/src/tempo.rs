@@ -32,9 +32,17 @@ const DOUBLE: f32 = 0.8;
 ///
 /// The window holds `W` values, a duration of `W` hops: 5.12 s for a `W` of 512 with the 10 ms hop of [`EnergyStrength`](crate::EnergyStrength). A longer window gives a steadier estimate and follows a change of tempo more slowly. The longest period searched is half the window, so a window that is too short for the slowest tempo of the range raises it: 60 BPM with a hop of 10 ms needs a `W` of at least 200. The first estimate waits until the window holds two of the longest periods, 2 s at 60 BPM. A window of 0 or 1 value never gives a tempo.
 ///
+/// The window needs two of the shortest periods: `W` must be at least `2 · floor(60 · sample_rate / (hop · fastest))`, 60 for 200 BPM with a hop of 10 ms. With a smaller window, the estimator never estimates and [`estimates`](Self::estimates) stays 0. A `W` of at least `2 · ceil(60 · sample_rate / (hop · slowest))` covers the whole range: 200 for 60 BPM with a hop of 10 ms.
+///
 /// # Accuracy
 ///
 /// On the synthetic signals of its tests at 8 kHz, with `W` = 512 and the default settings, through [`EnergyStrength`](crate::EnergyStrength) in [`Fixed`](nanoaudio_dsp::Fixed) and [`Float`](nanoaudio_dsp::Float), it reads 70, 90, 120, 128, 150 and 174 BPM within 0.21 % from 12 s of clicks or notes, with a confidence of 0.91 or more. With every fourth beat missing, a quarter of the beats missing at random, or a weaker swung eighth note, it reads them within 0.56 %, with a confidence of 0.58 or more. A steady tone, a chord, white noise and silence give no tempo. When the tempo changes from 120 to 90 BPM, it reads 90 BPM 3 s after the change.
+///
+/// # Limits
+///
+/// A tempo outside the range reads a tempo inside it, or none. With the default range, clicks at 58 and 59 BPM read 60 BPM, with a confidence of 0.03 and 0.48, and clicks from 30 to 57 BPM give no tempo. Clicks at 201 BPM read 200 BPM, from 202 to 260 BPM half the tempo, and at 300 and 400 BPM a third of the tempo, all with a confidence of 0.89 or more. Set a range that holds the tempo of the music.
+///
+/// A steady tone below about 30 Hz can give a tempo. Its period is longer than a few hops, so the level of each hop of [`EnergyStrength`](crate::EnergyStrength) changes with the phase, by more than the threshold, and repeats exactly. In the tests at 8 kHz, steady sines of 5 to 29 Hz, except 25 Hz, read 120 BPM with a confidence of 1. Remove such tones before the source.
 ///
 /// # Cost
 ///
