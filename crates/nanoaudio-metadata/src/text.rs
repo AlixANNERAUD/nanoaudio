@@ -38,10 +38,8 @@ impl Encoding {
         match self.terminator_length() {
             1 => bytes.iter().position(|byte| *byte == 0),
             _ => bytes
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .position(|unit| unit == &[0, 0])
+                .chunks_exact(2)
+                .position(|unit| unit == [0, 0])
                 .map(|index| index * 2),
         }
     }
@@ -56,7 +54,7 @@ impl Encoding {
         let length = self.terminator_length();
 
         while bytes.len() >= length
-            && bytes.len().is_multiple_of(length)
+            && bytes.len() % length == 0
             && bytes[bytes.len() - length..].iter().all(|byte| *byte == 0)
         {
             bytes = &bytes[..bytes.len() - length];

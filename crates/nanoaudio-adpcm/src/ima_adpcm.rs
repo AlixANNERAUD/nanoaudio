@@ -1,4 +1,5 @@
 use nanoaudio_core::codec::{Decoder, Encoder, Progress, Seek, SeekRequest};
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Configuration, Error, Format, Result, Sample};
 
 use crate::{discard, seek_block};
@@ -158,7 +159,7 @@ impl<const MAXIMUM_CHANNELS: usize> ImaAdpcm<MAXIMUM_CHANNELS> {
             return Err(Error::TooManyChannels);
         }
 
-        if sample_rate == 0 || block <= header || !(block - header).is_multiple_of(group) {
+        if sample_rate == 0 || block <= header || (block - header) % group != 0 {
             return Err(Error::InvalidParameter);
         }
 
@@ -232,8 +233,7 @@ impl<const MAXIMUM_CHANNELS: usize> ImaAdpcm<MAXIMUM_CHANNELS> {
         let channels = self.channels as usize;
         let (headers, data) = block.split_at(CHANNEL_HEADER_SIZE * channels);
 
-        for (channel, header) in headers
-            .as_chunks::<CHANNEL_HEADER_SIZE>()
+        for (channel, header) in as_chunks::<_, CHANNEL_HEADER_SIZE>(headers)
             .0
             .iter()
             .enumerate()
@@ -245,7 +245,11 @@ impl<const MAXIMUM_CHANNELS: usize> ImaAdpcm<MAXIMUM_CHANNELS> {
         }
 
         for (group, bytes) in data.chunks_exact(CHANNEL_GROUP_SIZE * channels).enumerate() {
-            for (channel, bytes) in bytes.as_chunks::<CHANNEL_GROUP_SIZE>().0.iter().enumerate() {
+            for (channel, bytes) in as_chunks::<_, CHANNEL_GROUP_SIZE>(bytes)
+                .0
+                .iter()
+                .enumerate()
+            {
                 let state = &mut self.states[channel];
                 let first = 1 + group * SAMPLES_PER_GROUP;
 
@@ -263,8 +267,7 @@ impl<const MAXIMUM_CHANNELS: usize> ImaAdpcm<MAXIMUM_CHANNELS> {
         let channels = self.channels as usize;
         let (headers, data) = block.split_at_mut(CHANNEL_HEADER_SIZE * channels);
 
-        for (channel, header) in headers
-            .as_chunks_mut::<CHANNEL_HEADER_SIZE>()
+        for (channel, header) in as_chunks_mut::<_, CHANNEL_HEADER_SIZE>(headers)
             .0
             .iter_mut()
             .enumerate()
@@ -281,8 +284,7 @@ impl<const MAXIMUM_CHANNELS: usize> ImaAdpcm<MAXIMUM_CHANNELS> {
             .chunks_exact_mut(CHANNEL_GROUP_SIZE * channels)
             .enumerate()
         {
-            for (channel, bytes) in bytes
-                .as_chunks_mut::<CHANNEL_GROUP_SIZE>()
+            for (channel, bytes) in as_chunks_mut::<_, CHANNEL_GROUP_SIZE>(bytes)
                 .0
                 .iter_mut()
                 .enumerate()

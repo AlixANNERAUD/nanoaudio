@@ -34,8 +34,8 @@ fn main() -> Result<(), Error> {
         while written < total && producer.free() >= frame_size {
             let sample = ((phase.sin() * 0.2) * i16::MAX as f32) as i16;
 
-            for channel in frame[..frame_size].as_chunks_mut::<2>().0 {
-                *channel = sample.to_le_bytes();
+            for channel in frame[..frame_size].chunks_exact_mut(2) {
+                channel.copy_from_slice(&sample.to_le_bytes());
             }
 
             producer.write(&frame[..frame_size]);

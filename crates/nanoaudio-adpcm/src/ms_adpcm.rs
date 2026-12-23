@@ -1,4 +1,5 @@
 use nanoaudio_core::codec::{Decoder, Encoder, Progress, Seek, SeekRequest};
+use nanoaudio_core::slices::as_chunks_mut;
 use nanoaudio_core::{Configuration, Error, Format, Result, Sample};
 
 use crate::{discard, seek_block};
@@ -368,7 +369,7 @@ impl MsAdpcm {
         }
 
         let samples = &mut output[HEADER_SAMPLES * channels..self.block_samples()];
-        let (pairs, last) = samples.as_chunks_mut::<2>();
+        let (pairs, last) = as_chunks_mut::<_, 2>(samples);
         let [left, right] = &mut states;
 
         if channels == 1 {
@@ -409,7 +410,7 @@ impl MsAdpcm {
 
             if let Some(data) = data.as_deref_mut() {
                 let index = (frame - HEADER_SAMPLES) * channels + channel;
-                let shift = if index.is_multiple_of(2) { 4 } else { 0 };
+                let shift = if index % 2 == 0 { 4 } else { 0 };
 
                 data[index / 2] |= nibble << shift;
             }

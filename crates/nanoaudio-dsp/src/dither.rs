@@ -1,3 +1,4 @@
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Format, I24, Sample};
 
 use crate::bytes::{Bytes, read};
@@ -110,8 +111,8 @@ impl Noise {
             return;
         }
 
-        let input_blocks = input.as_chunks::<LANES>().0;
-        let output_blocks = output.as_chunks_mut::<LANES>().0;
+        let input_blocks = as_chunks::<_, LANES>(input).0;
+        let output_blocks = as_chunks_mut::<_, LANES>(output).0;
         let mut lanes = self.lanes();
         let mut blocks = 0;
 
@@ -248,8 +249,8 @@ fn convert_bytes_dithered_typed<
     state: &mut u32,
 ) -> usize {
     let mut noise = Noise::new(O::FORMAT, *state);
-    let input = input.as_chunks::<INPUT>().0;
-    let output = output.as_chunks_mut::<OUTPUT>().0;
+    let input = as_chunks::<_, INPUT>(input).0;
+    let output = as_chunks_mut::<_, OUTPUT>(output).0;
 
     noise.zip(input, output, |input, output, noise| {
         let value = DefaultRepresentation::from_sample(read::<I, INPUT, OUTPUT>(input));

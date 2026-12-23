@@ -1,5 +1,6 @@
 use core::marker::PhantomData;
 
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{Error, Format, I24, MAXIMUM_CHANNELS, Result, Sample};
 
 use crate::bytes::Bytes;
@@ -223,7 +224,10 @@ where
     let mut frame = silent_frame::<St::Representation>();
     let mut frames = 0;
 
-    for output in output.as_chunks_mut::<SIZE>().0.chunks_exact_mut(channels) {
+    for output in as_chunks_mut::<_, SIZE>(output)
+        .0
+        .chunks_exact_mut(channels)
+    {
         if !stream.next_frame(&mut frame[..channels]) {
             break;
         }
@@ -313,7 +317,7 @@ impl<'a, R: Representation> ByteSource<'a, R> {
     }
 
     fn read<S: Bytes<SIZE>, const SIZE: usize>(frame: &mut [R::Value], bytes: &[u8]) {
-        for (value, bytes) in frame.iter_mut().zip(bytes.as_chunks::<SIZE>().0) {
+        for (value, bytes) in frame.iter_mut().zip(as_chunks::<_, SIZE>(bytes).0) {
             *value = R::from_sample(S::from_bytes(bytes));
         }
     }

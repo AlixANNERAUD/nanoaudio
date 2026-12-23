@@ -1,3 +1,4 @@
+use nanoaudio_core::slices::{as_chunks, as_chunks_mut};
 use nanoaudio_core::{I24, Sample};
 
 pub(crate) trait Bytes<const SIZE: usize>: Sample {
@@ -113,7 +114,7 @@ pub(crate) fn each<const SIZE: usize>(bytes: &mut [u8], mut function: impl FnMut
             }
         }
     } else {
-        for chunk in bytes.as_chunks_mut::<SIZE>().0 {
+        for chunk in as_chunks_mut::<_, SIZE>(bytes).0 {
             function(chunk);
         }
     }
@@ -141,8 +142,8 @@ pub(crate) fn pairs<const INPUT: usize, const OUTPUT: usize>(
             }
         }
     } else {
-        let (input, _) = input.as_chunks::<INPUT>();
-        let (output, _) = output.as_chunks_mut::<OUTPUT>();
+        let (input, _) = as_chunks::<_, INPUT>(input);
+        let (output, _) = as_chunks_mut::<_, OUTPUT>(output);
 
         for (input, output) in input.iter().zip(output.iter_mut()) {
             function(input, output);

@@ -1,6 +1,6 @@
 # nanoaudio-sbc
 
-A Bluetooth SBC and mSBC encoder and decoder. It is `no_std` and does not allocate.
+A Bluetooth SBC and mSBC encoder and decoder. It is `no_std` and does not allocate. It requires Rust 1.89 or newer.
 
 It is part of [nanoaudio](https://github.com/AlixANNERAUD/nanoaudio#readme), and can be used on its own:
 

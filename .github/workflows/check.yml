@@ -37,6 +37,7 @@ jobs:
             shared: &shared
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/config.toml'
               - '.github/workflows/check.yml'
               - 'mise.toml'
               - 'mise.*.toml'
@@ -402,9 +403,26 @@ jobs:
   msrv:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - environment: msrv
+            packages: >-
+              --workspace --exclude nanoaudio --exclude nanoaudio-flac --exclude nanoaudio-g722
+              --exclude nanoaudio-mp3 --exclude nanoaudio-opus --exclude nanoaudio-sbc
+            embedded-exclude: --exclude nanoaudio-cpal
+          - environment: msrv-opus
+            packages: -p nanoaudio-opus
+          - environment: msrv-simd
+            packages: --workspace
+            embedded-exclude: --exclude nanoaudio-cpal
     runs-on: ubuntu-latest
     env:
-      MISE_ENV: msrv
+      MISE_ENV: ${{ matrix.environment }}
+      # Resolve to the latest releases, so that a dependency that needs a newer Rust fails this job.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: allow
+      CARGO_TARGET_THUMBV6M_NONE_EABI_RUSTFLAGS: --cfg portable_atomic_unsafe_assume_single_core
     steps:
       - uses: actions/checkout@v4
 
@@ -415,13 +433,23 @@ jobs:
 
       - uses: jdx/mr-boxington-action@v1
         with:
-          cache-key-suffix: msrv
+          cache-key-suffix: ${{ matrix.environment }}
 
-      - name: Test
-        run: cargo test --workspace
+      - name: Update the Dependencies
+        run: cargo update
 
-      - name: Test with all Features
-        run: cargo test --workspace --all-features
+      # Only the libraries: the tests can need a newer Rust.
+      - name: Build
+        run: cargo build ${{ matrix.packages }}
+
+      - name: Build with all Features
+        run: cargo build ${{ matrix.packages }} --all-features
+
+      - name: Build for Microcontrollers
+        run: cargo build ${{ matrix.packages }} ${{ matrix.embedded-exclude }} --all-features --target thumbv6m-none-eabi --target thumbv7em-none-eabihf
+
+      - name: Build for the browser
+        run: cargo build ${{ matrix.packages }} --all-features --target wasm32-unknown-unknown
 
   package:
     needs: changes

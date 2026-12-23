@@ -5,6 +5,7 @@ use std::sync::{
 
 use nanoaudio_buffer::{Consumer, Producer};
 use nanoaudio_core::Format;
+use nanoaudio_core::slices::as_chunks;
 use nanoaudio_dsp::{Float, Stream, samples_using};
 
 use crate::{
@@ -290,7 +291,7 @@ impl<'a, const N: usize> Capture<'a, N> {
                 &*converted
             };
 
-            for (sample, bytes) in self.input.iter_mut().zip(floats.as_chunks::<4>().0) {
+            for (sample, bytes) in self.input.iter_mut().zip(as_chunks::<_, 4>(floats).0) {
                 *sample = f32::from_le_bytes(*bytes);
             }
 

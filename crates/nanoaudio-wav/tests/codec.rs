@@ -1,3 +1,6 @@
+// The minimum supported Rust version covers the libraries, not the tests.
+#![allow(clippy::incompatible_msrv)]
+
 use nanoaudio_adpcm::{ImaAdpcm, ImaAdpcmState};
 use nanoaudio_core::codec::{Decoder, Encoder};
 use nanoaudio_g711::{G711, Law, decode_a_law, decode_mu_law, encode_a_law, encode_mu_law};

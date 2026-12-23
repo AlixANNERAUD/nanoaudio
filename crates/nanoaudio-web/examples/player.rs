@@ -62,15 +62,18 @@ mod web {
         fn message(&mut self, data: JsValue, _: &Port) {
             let file = Uint8Array::new(&data).to_vec();
 
-            if let Ok(header) = WavHeader::parse(&file)
-                && let Ok(decoder) = WavDecoder::new(&header)
-            {
-                self.samples = vec![0; decoder.minimum_output().max(1024)];
-                self.configuration = decoder.configuration();
-                self.decoder = Some(decoder);
-                self.position = header.data_offset;
-                self.file = file;
-            }
+            let Ok(header) = WavHeader::parse(&file) else {
+                return;
+            };
+            let Ok(decoder) = WavDecoder::new(&header) else {
+                return;
+            };
+
+            self.samples = vec![0; decoder.minimum_output().max(1024)];
+            self.configuration = decoder.configuration();
+            self.decoder = Some(decoder);
+            self.position = header.data_offset;
+            self.file = file;
         }
 
         fn fill(&mut self, producer: &mut Producer<'_, CAPACITY>, _: &Port) {
@@ -134,8 +137,10 @@ mod web {
                     break;
                 }
 
-                for sample in bytes[..count].as_chunks::<4>().0 {
-                    self.peak = self.peak.max(f32::from_le_bytes(*sample).abs());
+                for sample in bytes[..count].chunks_exact(4) {
+                    let sample = [sample[0], sample[1], sample[2], sample[3]];
+
+                    self.peak = self.peak.max(f32::from_le_bytes(sample).abs());
                 }
 
                 self.frames += count / 4;

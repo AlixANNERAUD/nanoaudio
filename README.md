@@ -244,7 +244,17 @@ Choose rodio or symphonia for desktop playback with `std`. Choose nanoaudio when
 
 ## Minimum Supported Rust Version
 
-nanoaudio requires Rust 1.89 or newer, and is tested against it in CI.
+The minimum supported Rust version (MSRV) depends on the crate. CI builds each library with its MSRV and with the latest releases of its dependencies.
+
+| Crate | MSRV | Reason |
+| --- | --- | --- |
+| `nanoaudio` | 1.89 | its default features `flac`, `g722` and `sbc` |
+| `nanoaudio-flac`, `nanoaudio-g722`, `nanoaudio-sbc` | 1.89 | the `wide` dependency |
+| `nanoaudio-mp3` | 1.89 | the `nanomp3-core` dependency |
+| `nanoaudio-opus` | 1.87 | the `opus-rs` dependency |
+| All other crates | 1.85 | edition 2024 |
+
+To use Rust 1.85, depend on the individual crates, for example `nanoaudio-dsp` or `nanoaudio-wav`, not on `nanoaudio`.
 
 ## License
 

@@ -2,7 +2,8 @@
 name = "nanoaudio-mp3"
 version = "0.1.1"
 edition.workspace = true
-rust-version.workspace = true
+# `nanomp3-core` requires Rust 1.89.
+rust-version = "1.89"
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
