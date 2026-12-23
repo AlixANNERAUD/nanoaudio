@@ -310,7 +310,7 @@ dependencies = [
 
 [[package]]
 name = "nanoaudio"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "nanoaudio-adpcm",
  "nanoaudio-aiff",
@@ -348,7 +348,7 @@ dependencies = [
 
 [[package]]
 name = "nanoaudio-analysis"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "libm",
  "microfft",
