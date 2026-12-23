@@ -37,7 +37,7 @@ assert_eq!(counter.frames(), 1056);
 
 ## Features
 
-`OnsetDetector` tells when a note or a hit starts. It picks the peaks of an onset strength source. `EnergyStrength` is the source that needs no feature: it measures how fast the level rises. It does not see a new pitch at a steady level.
+`OnsetDetector` tells when a note or a hit starts. It picks the peaks of an onset strength source. `EnergyStrength` is the source that needs no feature: it measures how fast the level rises. It does not see a new pitch at a steady level. `TempoEstimator` estimates the tempo from an onset strength source.
 
 The `fft` feature, not enabled by default, adds `Spectrum`, a windowed FFT spectrum analyzer, `Mfcc`, mel-frequency cepstral coefficients in `f32`, and `SpectralFlux`, an onset strength source for `OnsetDetector` that finds a new pitch at a steady level, with [`microfft`](https://crates.io/crates/microfft).
 
