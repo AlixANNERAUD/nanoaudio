@@ -19,6 +19,7 @@ mod silence;
 #[cfg(feature = "fft")]
 mod spectrum;
 mod stereo;
+mod tempo;
 mod voice;
 
 pub use ballistics::*;
@@ -39,4 +40,5 @@ pub use silence::*;
 #[cfg(feature = "fft")]
 pub use spectrum::*;
 pub use stereo::*;
+pub use tempo::*;
 pub use voice::*;
