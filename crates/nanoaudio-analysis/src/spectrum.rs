@@ -438,6 +438,19 @@ where
             .map(|(power, edge)| self.decibel(power, edge))
     }
 
+    /// Returns the power of each bin in the last spectrum, 1.0 for a full-scale sine at its centre.
+    pub(crate) fn powers(&self) -> impl Iterator<Item = f32> + '_ {
+        let mixed = self.mixed() as f32;
+        let scale = |edge| libm::ldexpf(1.0 / (mixed * mixed), 2 * self.scale(edge) as i32 - 62);
+        let (inner, outer) = (scale(false), scale(true));
+
+        self.bins
+            .as_ref()
+            .iter()
+            .enumerate()
+            .map(move |(bin, power)| *power as f32 * if edge(bin, N) { outer } else { inner })
+    }
+
     #[inline(never)]
     fn complete(&mut self) {
         if self.hop as usize == N {
@@ -495,6 +508,11 @@ where
     /// Returns the level of each bar in the last spectrum in dBFS, as [`decibels`](Self::decibels) does for bins.
     pub fn bar_decibels<const B: usize>(&self, bars: &Bars<B>) -> [f32; B] {
         self.bar_powers(bars).map(|(power, _)| Self::decibel(power))
+    }
+
+    /// Returns the power of each bin in the last spectrum, 1.0 for a full-scale sine at its centre.
+    pub(crate) fn powers(&self) -> impl Iterator<Item = f32> + '_ {
+        self.bins.as_ref().iter().copied()
     }
 
     fn normalization(&self) -> f32 {
