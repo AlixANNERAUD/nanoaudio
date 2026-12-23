@@ -44,7 +44,7 @@ const DEFAULT_FLOOR: f32 = -80.0;
 ///
 /// # False onsets
 ///
-/// - **Beating.** Two steady tones of equal level, closer than about half a bin, give repeated onsets, up to 12 each second with 256 points. They are rare when one tone is 3 dB weaker.
+/// - **Beating.** Two steady tones of equal level, closer than about half a bin, give repeated onsets, up to 12 each second with 256 points. There are far fewer when one tone is 3 dB weaker.
 /// - **Vibrato.** With 512 or 1024 points, a vibrato of 5 Hz and half a semitone can give 1 to 3 onsets each second on some tones above about 1.7 kHz.
 /// - **Noise.** With 256 points, loud white noise gives a few onsets each minute at 16 kHz, and about 5 on average at 44.1 and 48 kHz. With more points, there was at most 1. A signal that begins with noise can also give an onset in its first hops, mostly with 1024 points at 8 kHz.
 /// - **The end of a tone over noise**, because the noise appears again. There is none when silence follows the tone.
@@ -288,7 +288,7 @@ mod tests {
 
     use super::*;
     use crate::onset::testing::*;
-    use crate::{EnergyStrength, OnsetDetector};
+    use crate::{EnergyStrength, OnsetDetector, TempoEstimator};
 
     fn clicks<const N: usize>() -> ([f32; 16000], [usize; 6])
     where
@@ -615,5 +615,30 @@ mod tests {
             .collect();
 
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn gives_the_tempo_of_a_melody_at_a_steady_level() {
+        // Four notes of 500 ms, without silence between them: 120 BPM.
+        let mut signal = std::vec![0.0f32; 12 * RATE as usize];
+        let note = RATE as usize / 2;
+
+        for (index, start) in (0..signal.len()).step_by(note).enumerate() {
+            let frequency = [500.0, 1000.0, 750.0, 1500.0][index % 4];
+
+            tone(&mut signal, start, note, frequency, 0.5);
+        }
+
+        let mut flux = TempoEstimator::<_, 512>::new(SpectralFlux::<Float, 256>::new(RATE));
+        let mut energy = TempoEstimator::<_, 512>::new(EnergyStrength::new(RATE));
+
+        analyze_using::<Float, _, _>(&signal, 1, &mut flux).unwrap();
+        analyze_using::<Float, _, _>(&signal, 1, &mut energy).unwrap();
+
+        let tempo = flux.tempo().unwrap();
+
+        assert!((tempo / 120.0 - 1.0).abs() < 0.02, "{tempo}");
+        assert_eq!(energy.tempo(), None);
     }
 }
